@@ -115,7 +115,22 @@ export const PATTERNS = [
   { id: 'rings', name: '동심원' },
   { id: 'spokes', name: '방사선' },
   { id: 'web', name: '거미줄' },
+  { id: 'honey', name: '벌집' },
 ];
+
+/** 무늬 → 슬라이서 인필 이름 (Bambu Studio · OrcaSlicer).
+ *  '닫힌 판' 으로 낼 때 무늬를 슬라이서가 대신 채우므로 짝을 지어 둔다.
+ *  방사선·거미줄은 슬라이서에 같은 것이 없어 벌집으로 보낸다. */
+export const INFILL_OF = {
+  honey: 'honeycomb',
+  grid: 'grid',
+  hatch: 'line',
+  tri: 'triangles',
+  rings: 'concentric',
+  spokes: 'honeycomb',
+  web: 'honeycomb',
+};
+export const INFILL_EXACT = { honey: 1, grid: 1, hatch: 1, tri: 1, rings: 1 };
 
 export function patternPaths(kind, bb, o = {}) {
   const w = Math.max(0.1, o.width ?? 1.0);
@@ -148,6 +163,31 @@ export function patternPaths(kind, bb, o = {}) {
         polys.push(toPath(bar(cx, cy, t, rMax * 2, w)));
       }
       break;
+    case 'honey': {
+      // 벌집 — 육각 테두리를 벌집 배열로 늘어놓는다 (슬라이서 인필과 같은 결).
+      // r = 외접 반지름, 납작머리 배열이라 가로 간격 1.5r · 세로 간격 √3r(=pitch), 한 칸 걸러 반 칸 내림
+      const r = pitch / Math.sqrt(3);
+      if (r - w < 0.05) return union([]);
+      const dx = 1.5 * r, dy = pitch;
+      const n = Math.ceil(rMax / Math.min(dx, dy)) + 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const cells = [];
+      for (let i = -n; i <= n; i++) {
+        for (let j = -n; j <= n; j++) {
+          const ux = i * dx, uy = j * dy + (i & 1 ? dy / 2 : 0);
+          if (Math.hypot(ux, uy) > rMax + pitch) continue;
+          const hx = cx + ux * ca - uy * sa, hy = cy + ux * sa + uy * ca;
+          const o6 = [], i6 = [];
+          for (let k = 0; k < 6; k++) {
+            const t = a + (k * Math.PI) / 3;
+            o6.push([hx + r * Math.cos(t), hy + r * Math.sin(t)]);
+            i6.push([hx + (r - w) * Math.cos(t), hy + (r - w) * Math.sin(t)]);
+          }
+          cells.push(toPath(o6), toPath(i6.reverse()));
+        }
+      }
+      return clip(CT.ctUnion, cells, [], PF.pftEvenOdd);
+    }
     case 'web': {
       // 거미줄 = 방사선 + 꼭짓점이 방사선에 맞물린 동심 다각형
       for (let i = 0; i < nSp; i++) {
@@ -196,6 +236,19 @@ export function applyPattern(model, o = {}) {
   sil = clean(sil, 0.05);
   if (!sil.length) return { model, info: { ...info, empty: true } };
   info.bgHoles = bgPaths.length;
+
+  // '닫힌 판' — 구멍을 뚫지 않고 실루엣 그대로 낸다. 무늬는 슬라이서 인필이 대신 채운다
+  // (껍질 층을 0 으로 두면 인필이 그대로 보인다). 담는 그릇을 만들 때 쓴다.
+  if (o.sheet) {
+    const bb = bboxOf(sil);
+    const hint = inter(patternPaths(o.pattern, bb, { width: lw, pitch: o.pitch, angle: o.angle, spokes: o.spokes }), sil);
+    const items = buildItems(clean(sil, 0.02).map(toRing), model.tol);
+    const col = o.color || (model.layers[0] && model.layers[0].color) || '#000000';
+    return {
+      model: { ...model, layers: [{ color: col, items }], ringCount: items.length, nodeCount: items.reduce((t, x) => t + x.ring.length, 0) },
+      info: { ...info, sheet: true, hint, wall: 0, lineWidth: 0 },
+    };
+  }
 
   // 1-2) 칠해 둔 다른 색은 그대로 남긴다.
   //      가장 넓은 색이 '바탕'(무늬가 깔리는 곳)이고, 나머지 색 면은 무늬에 먹히지 않고 제 색으로 남는다.

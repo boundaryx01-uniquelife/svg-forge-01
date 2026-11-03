@@ -12,7 +12,7 @@ FLAT = """() => { const out=[]; for (const L of window.__svgforge.layers) for (c
 def run(img, engine, colors='1'):
     with sync_playwright() as p:
         b=p.chromium.launch(); page=b.new_context(viewport={'width':1366,'height':657},locale='ko-KR').new_page()
-        page.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(0.3)
+        page.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(0.3)
         page.evaluate("()=>{document.getElementById('advImage').open=true}")
         page.select_option('#engine',engine)
         page.set_input_files('#file',img); time.sleep(0.3)
@@ -27,5 +27,5 @@ def err(polys, truth_svg, W, H, S=4):
     per=(np.abs(np.diff(T.astype(int),axis=0)).sum()+np.abs(np.diff(T.astype(int),axis=1)).sum())
     return (R^T).sum()/per/S
 for eng in ['forge','potrace']:
-    st,pl=run('/home/claude/svg-forge/test/in/truth_800.png', eng)
-    print(eng.ljust(8),'truth: edge err px', round(err(pl,'/home/claude/svg-forge/test/in/truth.svg',800,600),3),'|',st[:90])
+    st,pl=run('/home/claude/svg-forge-01/test/in/truth_800.png', eng)
+    print(eng.ljust(8),'truth: edge err px', round(err(pl,'/home/claude/svg-forge-01/test/in/truth.svg',800,600),3),'|',st[:90])

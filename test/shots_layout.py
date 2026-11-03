@@ -1,6 +1,6 @@
 import time
 from playwright.sync_api import sync_playwright
-U='file:///home/claude/svg-forge/dist/svg-forge.html'
+U='file:///home/claude/svg-forge-01/dist/svg-forge.html'
 with sync_playwright() as p:
     b=p.chromium.launch()
     for (w,h) in [(1920,1000),(1366,657),(1280,720),(1024,700)]:
@@ -8,7 +8,7 @@ with sync_playwright() as p:
         errs=[]; page.on('pageerror',lambda e:errs.append(str(e)))
         page.goto(U); time.sleep(0.4)
         if (w,h)==(1366,657): page.screenshot(path='test/out/lay_empty.png')
-        page.set_input_files('#file','/home/claude/svg-forge/test/in/user_uniquelife.png'); time.sleep(1.5)
+        page.set_input_files('#file','/home/claude/svg-forge-01/test/in/user_uniquelife.png'); time.sleep(1.5)
         # 스크롤 필요 여부: 문서 및 패널
         info=page.evaluate("""()=>{const d=document.scrollingElement; const r={doc:[d.scrollHeight,d.clientHeight,d.scrollWidth,d.clientWidth]};
           for(const id of ['panelIn','panelOut']){const e=document.getElementById(id); r[id]=[e.scrollHeight,e.clientHeight];}

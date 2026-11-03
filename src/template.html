@@ -109,6 +109,9 @@ body.kc-on .g-base{display:none!important}
 body.presstab-on .g-presstab{display:inline-block}
 #viewPress{background:#f7f9fb;display:flex;flex-direction:column}
 #viewPress canvas{flex:1;min-height:0;width:100%;display:block}
+.g-sheet{display:none}
+body.sheet-on .g-sheet{display:flex}
+body.sheet-on .g-holeonly{display:none!important}
 body[data-mode=laser] .g-simtab{display:inline-block}
 body[data-mode=laser] .g-wall,body[data-mode=laser] .g-3d,body[data-mode=laser] .g-base,body[data-mode=laser] .g-kc{display:none!important}
 body[data-mode=keycap] .g-laser,body[data-mode=keycap] .g-base{display:none!important}
@@ -599,9 +602,15 @@ dialog#prefs .row label{flex-basis:70px}
     <div class="sect">몰드 · 패턴</div>
     <label class="chk" title="그림의 바깥 둘레만 벽으로 남기고, 안쪽을 고른 무늬로 채웁니다. 속이 뚫린 장식·형틀용 본체를 만듭니다."><input type="checkbox" id="mpOn"> 🕸 패턴 채우기</label>
     <div id="mpOpts" class="sub hide">
+      <div class="row"><label for="mpHow" style="flex-basis:60px" title="무늬를 실제 구멍으로 뚫을지, 닫힌 판으로 내고 슬라이서 인필에 맡길지">무늬 내는 법</label>
+        <select id="mpHow" class="grow" style="min-width:96px">
+          <option value="hole" selected>구멍 뚫기</option>
+          <option value="sheet">닫힌 판 (슬라이서 인필)</option>
+        </select></div>
       <div class="row"><label for="mpKind" style="flex-basis:44px">무늬</label>
         <select id="mpKind" class="grow" style="min-width:96px">
           <option value="web" selected>거미줄</option>
+          <option value="honey">벌집</option>
           <option value="grid">격자</option>
           <option value="hatch">빗금</option>
           <option value="tri">삼각 격자</option>
@@ -609,6 +618,9 @@ dialog#prefs .row label{flex-basis:70px}
           <option value="spokes">방사선</option>
         </select>
         <input id="mpColor" type="color" value="#1b1b1b" title="본체 색"></div>
+      <div class="row g-sheet"><label for="mpDens" title="슬라이서가 채울 인필 밀도 (%). 판 두께는 위 '두께 (mm)' 를 씁니다">채움 밀도</label>
+        <input id="mpDens" class="mini" type="number" min="5" max="90" step="5" value="30" title="인필 밀도 (%)">
+        <span class="lbl" style="font-size:11px;color:var(--sub)">% · 두께는 위 '두께' 칸</span></div>
       <div class="row"><label title="무늬 선의 폭 · 선 사이 간격 (mm). 선 폭은 0.8mm 이상을 권합니다">선 폭·간격</label>
         <input id="mpW" class="mini" type="number" min="0.2" max="10" step="0.1" value="1.2" title="무늬 선 폭 (mm)">
         <input id="mpPitch" class="mini" type="number" min="0.5" max="40" step="0.5" value="5" title="선 사이 간격 (mm)"></div>

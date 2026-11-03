@@ -3,7 +3,7 @@ import time, json
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':760},locale='ko-KR')
     errs=[]; pg.on('pageerror',lambda e:errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); pg.set_input_files('#file','in/small_text.png'); time.sleep(3.5)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); pg.set_input_files('#file','in/small_text.png'); time.sleep(3.5)
     pg.select_option('#preset','print3d'); time.sleep(1.5); pg.click('#tab2d'); time.sleep(.5)
     pg.fill('#width','20'); pg.keyboard.press('Tab'); time.sleep(2.5)
     msg=lambda: pg.inner_text('#msg')

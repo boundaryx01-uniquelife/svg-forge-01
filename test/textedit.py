@@ -3,7 +3,7 @@ import time, json
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':760},locale='ko-KR')
     errs=[]; pg.on('pageerror',lambda e:errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(1)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(1)
     pg.click('#modeText'); pg.fill('#text','ABC 가나'); time.sleep(2)
     msg=lambda: [l for l in pg.inner_text('#msg').split('\n') if '가는' in l or '빨간' in l]
     r={'t_before':msg()}

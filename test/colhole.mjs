@@ -1,6 +1,6 @@
 // 재현: col op 의 대상이 '구멍' 아이템일 때
-import { applyEdits } from '/home/claude/svg-forge/src/edit.js';
-import { makeModel } from '/home/claude/svg-forge/src/geom.js';
+import { applyEdits } from '/home/claude/svg-forge-01/src/edit.js';
+import { makeModel } from '/home/claude/svg-forge-01/src/geom.js';
 const rect = (x0, y0, x1, y1) => [['M', x0, y0], ['L', x1, y0], ['L', x1, y1], ['L', x0, y1], ['L', x0, y0]];
 const pa = (p) => { let a = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) a += (p[j][0] - p[i][0]) * (p[j][1] + p[i][1]); return Math.abs(a) / 2; };
 const ar = (m, c) => { let a = 0; for (const l of m.layers) { if (c && l.color !== c) continue; for (const it of l.items) a += (it.hole ? -1 : 1) * pa(it.poly); } return Math.round(a * 100) / 100; };

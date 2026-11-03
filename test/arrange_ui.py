@@ -6,7 +6,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader'])
     pg = b.new_page(viewport={'width':1500,'height':900}, locale='ko-KR')
     errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(2.5)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(2.5)
     chips = pg.eval_on_selector_all('#sampleRow .samp','e=>e.map(x=>x.querySelector("span").textContent)')
     pg.eval_on_selector_all('#sampleRow .samp', f'e=>e[{chips.index("박쥐")}].click()'); time.sleep(4)
     pg.select_option('#preset','mold'); time.sleep(4); pg.click('#tab2d'); time.sleep(2)

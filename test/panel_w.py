@@ -4,7 +4,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); 
     for (w,h) in [(1366,657),(1280,720),(1920,1000)]:
         pg=b.new_page(viewport={'width':w,'height':h},locale='ko-KR')
-        pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(.8)
+        pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(.8)
         pg.click('#modeText'); pg.fill('#text','A'); time.sleep(1)
         pg.select_option('#preset','keycap'); time.sleep(2)
         pg.check('#borderOn') if False else None

@@ -3,7 +3,7 @@ import time, json
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':760},locale='ko-KR')
     errs=[]; pg.on('pageerror',lambda e:errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(1)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(1)
     pg.click('#modeText'); pg.fill('#text','ABCD'); time.sleep(1.5)
     chips=pg.query_selector_all('#charChips .chchip'); r={'chips':len(chips)}
     chips[0].click(); time.sleep(.5); pg.query_selector_all('#charChips .chchip')[2].click(modifiers=['Control']); time.sleep(.5)

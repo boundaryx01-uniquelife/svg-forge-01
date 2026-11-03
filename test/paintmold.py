@@ -7,7 +7,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader'])
     pg = b.new_page(viewport={'width':1400,'height':880}, locale='ko-KR')
     errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(2.5)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(2.5)
     chips = pg.eval_on_selector_all('#sampleRow .samp','els=>els.map(e=>e.querySelector("span").textContent)')
     pick = lambda n: pg.eval_on_selector_all('#sampleRow .samp', f'els=>els[{chips.index(n)}].click()')
     lay  = lambda: pg.evaluate("()=>window.__svgforge.model.layers.map(l=>l.color)")

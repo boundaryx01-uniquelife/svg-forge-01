@@ -3,7 +3,7 @@ import time
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':760},locale='ko-KR')
     errs=[]; pg.on('pageerror',lambda e:errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); pg.set_input_files('#file','in/logo.png'); time.sleep(3)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); pg.set_input_files('#file','in/logo.png'); time.sleep(3)
     vb=lambda: pg.evaluate("()=>document.querySelector('#view2d svg').getAttribute('viewBox')")
     pg.click('#edCut'); v0=vb()
     pg.mouse.move(600,300); pg.mouse.down(button='middle'); pg.mouse.move(700,350,steps=5); pg.mouse.up(button='middle'); time.sleep(.3)

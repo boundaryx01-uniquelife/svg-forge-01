@@ -139,6 +139,42 @@ function indexedMesh(geometry) {
 }
 
 /** 3MF 문서 파일들 {경로: 문자열}. 파트마다 개별 객체 + 이를 묶은 조립 객체 1개 */
+/** 틀 출력 설정 — 틀은 도구라 빠르고 튼튼하게. PETG 처럼 열에 견디는 재료를 권한다 */
+const MOLD_SET = {
+  layer_height: '0.28',
+  wall_loops: '3',
+  top_shell_layers: '5',
+  bottom_shell_layers: '3',
+  sparse_infill_pattern: 'grid',
+  sparse_infill_density: '15%',
+};
+/** '닫힌 판' 으로 낼 때 — 껍질을 0 으로 둬야 인필 무늬가 그대로 보인다 (이게 핵심) */
+const sheetSet = (infill, density) => ({
+  top_shell_layers: '0',
+  bottom_shell_layers: '0',
+  wall_loops: '2',
+  sparse_infill_pattern: infill || 'honeycomb',
+  sparse_infill_density: (density || 30) + '%',
+});
+/** 파트 → 물건 묶음. 틀이 없으면 예전처럼 한 덩어리로 둔다 */
+function groupParts(parts, objs, title, opts) {
+  const sheet = opts && opts.sheet && opts.sheet.on ? sheetSet(opts.sheet.infill, opts.sheet.density) : null;
+  const molds = parts.map((p, i) => (p.role === 'mold' ? i : -1)).filter((i) => i >= 0);
+  if (!molds.length) return [{ name: title, objs, set: sheet }];
+  const out = [];
+  const bodyIdx = parts.map((p, i) => (p.role === 'mold' ? -1 : i)).filter((i) => i >= 0);
+  if (bodyIdx.length) out.push({ name: title, objs: bodyIdx.map((i) => objs[i]), set: sheet });
+  // 틀은 이름이 같은 것끼리 (수틀·암틀·몰드)
+  const by = new Map();
+  for (const i of molds) {
+    const k = parts[i].name || '틀';
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(objs[i]);
+  }
+  for (const [name, list] of by) out.push({ name, objs: list, set: MOLD_SET });
+  return out;
+}
+
 export function build3mfFiles(model, opts, title = 'SVG Forge') {
   const parts = buildPartGeometries(model, opts);
   if (!parts.length) return null;
@@ -160,9 +196,13 @@ export function build3mfFiles(model, opts, title = 'SVG Forge') {
     objs.push({ id, name: p.name, extruder: extruderOf.get(colors[i]) });
     p.geometry.dispose();
   });
-  const asmId = parts.length + 2;
+  // 파트를 '물건' 단위로 묶는다 — 본체 한 덩어리, 틀은 짝마다 따로.
+  // 슬라이서(Bambu Studio·OrcaSlicer)의 출력 설정은 물건 단위라,
+  // 본체와 틀에 다른 설정을 실으려면 한 물건에 다 넣으면 안 된다.
+  const groups = groupParts(parts, objs, title, opts);
   const mats = colors.map((c, i) => `<base name="${xmlEsc(parts[i].name)}" displaycolor="${c}FF"/>`).join('');
-  const comps = objs.map((o) => `<component objectid="${o.id}"/>`).join('');
+  let asmId = parts.length + 2;
+  for (const g of groups) g.id = asmId++;
   const modelXml =
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n' +
@@ -170,16 +210,25 @@ export function build3mfFiles(model, opts, title = 'SVG Forge') {
     ' <resources>\n' +
     `  <basematerials id="1">${mats}</basematerials>\n` +
     body +
-    `  <object id="${asmId}" type="model" name="${xmlEsc(title)}"><components>${comps}</components></object>\n` +
+    groups.map((g) => `  <object id="${g.id}" type="model" name="${xmlEsc(g.name)}"><components>${g.objs.map((o) => `<component objectid="${o.id}"/>`).join('')}</components></object>\n`).join('') +
     ' </resources>\n' +
-    ` <build><item objectid="${asmId}"/></build>\n` +
+    ` <build>${groups.map((g) => `<item objectid="${g.id}"/>`).join('')}</build>\n` +
     '</model>\n';
-  // Bambu Studio / OrcaSlicer: 파트별 필라멘트 번호
+  // Bambu Studio / OrcaSlicer: 물건별 출력 설정 + 파트별 필라멘트 번호 + 판 나누기.
+  // 설정을 같이 실어 보내면 학생이 슬라이서에서 아무것도 안 건드려도 제대로 나온다.
   const cfg =
     '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' +
-    `  <object id="${asmId}">\n    <metadata key="name" value="${xmlEsc(title)}"/>\n    <metadata key="extruder" value="1"/>\n` +
-    objs.map((o) => `    <part id="${o.id}" subtype="normal_part">\n      <metadata key="name" value="${xmlEsc(o.name)}"/>\n      <metadata key="extruder" value="${o.extruder}"/>\n    </part>\n`).join('') +
-    '  </object>\n</config>\n';
+    groups.map((g) =>
+      `  <object id="${g.id}">\n    <metadata key="name" value="${xmlEsc(g.name)}"/>\n    <metadata key="extruder" value="1"/>\n` +
+      Object.entries(g.set || {}).map(([k, v]) => `    <metadata key="${k}" value="${xmlEsc(String(v))}"/>\n`).join('') +
+      g.objs.map((o) => `    <part id="${o.id}" subtype="normal_part">\n      <metadata key="name" value="${xmlEsc(o.name)}"/>\n      <metadata key="extruder" value="${o.extruder}"/>\n    </part>\n`).join('') +
+      '  </object>\n').join('') +
+    (groups.length > 1
+      ? groups.map((g, i) =>
+          `  <plate>\n    <metadata key="plater_id" value="${i + 1}"/>\n    <metadata key="plater_name" value="${xmlEsc(g.name)}"/>\n` +
+          `    <model_instance>\n      <metadata key="object_id" value="${g.id}"/>\n      <metadata key="instance_id" value="0"/>\n    </model_instance>\n  </plate>\n`).join('')
+      : '') +
+    '</config>\n';
   const ct =
     '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n' +
     ' <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n' +

@@ -3,7 +3,7 @@ import time, json, struct, zipfile, re
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':760},locale='ko-KR',accept_downloads=True)
     errs=[]; pg.on('pageerror',lambda e:errs.append(str(e))); pg.on('console',lambda m: errs.append(m.text) if m.type=='error' else None)
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(1)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(1)
     pg.click('#modeText'); pg.fill('#text','A'); time.sleep(1.5)
     pg.select_option('#preset','keycap'); time.sleep(2.5)
     r={'kc_checked':pg.is_checked('#kcOn'),'base_disabled':pg.is_disabled('#baseOn'),'width':pg.input_value('#width'),'info':pg.inner_text('#kcInfo'),'view3d':pg.is_visible('#view3d')}

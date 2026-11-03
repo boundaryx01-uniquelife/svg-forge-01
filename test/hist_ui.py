@@ -5,7 +5,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader'])
     pg=b.new_page(viewport={'width':1400,'height':880}, locale='ko-KR')
     errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html')
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html')
     time.sleep(2)
     r={'버전글씨': pg.inner_text('#appVer')}
     pg.click('#appVer'); time.sleep(1)

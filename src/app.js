@@ -8,7 +8,7 @@ import { createSim } from './sim.js';
 import { VERSION } from './version.js';
 import { enhanceColorInputs } from './tiles.js';
 import { keycapDims } from './keycap.js';
-import { applyPattern } from './mold.js';
+import { applyPattern, INFILL_OF, INFILL_EXACT, PATTERNS } from './mold.js';
 import { groupsOf, groupAt, applyLayout, addMove, spreadMoves } from './layout.js';
 import { makePressView, stageAt, STAGES } from './pressview3d.js';
 import { SAMPLES, sampleSvg, samplePaths } from './samples.js';
@@ -32,7 +32,7 @@ const el = {};
   'text', 'fontSel', 'fontFileBtn', 'fontFile', 'fontLocalBtn', 'localFontRow', 'localFontSel', 'align', 'lineH', 'lineHVal',
   'width', 'heightOut', 'tol', 'btnFill', 'btnLaser', 'btnDxf', 'btnStl', 'btn3mf', 'laserSingle', 'thick', 'stepAuto', 'stepZero', 'colorHeights', 'baseOn', 'baseOpts', 'baseShape', 'baseMargin', 'baseH', 'baseColor', 'baseFill', 'baseFillRow', 'baseFillLbl', 'baseImgBtn', 'baseImgFile', 'baseStretch', 'baseStretchLbl', 'textMode', 'ringType', 'ringSel', 'ringAdd', 'ringDel', 'charChips', 'charHint', 'charEdit', 'chScale', 'chScaleVal', 'chRot', 'chRotVal', 'chW', 'chH', 'chDz', 'chColor', 'chReset', 'chDx', 'chDy', 'chResetAll', 'dimsBtn', 'homeBtn', 'undoBtn', 'redoBtn', 'helpBtn', 'help', 'kerf', 'laserOpsBtn', 'laserDlg', 'laserRows', 'prefsBtn', 'prefs', 'hist', 'appVer', 'pDimColor', 'pDimSize', 'pBg2d', 'pBg3d', 'pHints', 'pAutosave', 'pResetCtl', 'pResetPrefs', 'cube', 'dimLabels', 'borderOn', 'borderOpts', 'borderFull', 'borderW', 'borderH', 'ringOn', 'ringOpts', 'ringPos', 'ringOuter', 'ringHole', 'ringDx', 'ringDy', 'ringReset', 'edgeType', 'edgeSize', 'edgeOpts', 'edgeColor', 'edgeBase', 'kcOn', 'kcOpts', 'kcU', 'kcColor', 'kcH', 'kcInset', 'kcWall', 'kcTol', 'kcMode', 'kcDepth', 'kcEdge', 'kcEdgeSize', 'kcPartR', 'kcPartRType', 'kcBodyR', 'kcInnerR', 'kcStem', 'kcInfo', 'wallOn', 'wallOpts', 'wallW', 'wallH', 'wallGap', 'wallColor', 'tdTitle', 'tdPrint', 'tdSw', 'tdEst', 'tdMoveRow', 'tdMove', 'tdHint', 'tdDel', 'edTextEdit', 'txtSw', 'txtSwEst', 'thinBtn', 'bucketBar', 'bucketBtn', 'bucketCol', 'arrBar', 'arrBtn', 'arrSplit', 'arrSpread', 'arrReset', 'arrInfo', 'tabPress', 'viewPress', 'pressGL', 'pressHeat', 'pressHome', 'pressPlay', 'pressRst', 'pressPos', 'pressStage', 'pressInfo',
   'tabSim', 'viewSim', 'simCv', 'simHead', 'simPlay', 'simRst', 'simPos', 'simTime', 'simSpd', 'simCut', 'simEng', 'simTrv', 'simInfo',
-  'mpOn', 'mpOpts', 'mpKind', 'mpColor', 'mpFill', 'mpFillColor', 'mpW', 'mpPitch', 'mpWall', 'mpAngle', 'mpSpokes', 'mpSpokesRow', 'mpInfo', 'mpKeep',
+  'mpOn', 'mpOpts', 'mpKind', 'mpColor', 'mpFill', 'mpFillColor', 'mpW', 'mpPitch', 'mpWall', 'mpAngle', 'mpSpokes', 'mpSpokesRow', 'mpInfo', 'mpKeep', 'mpHow', 'mpDens',
   'mdOn', 'mdOpts', 'mdKind', 'mdOut', 'mdColor', 'mdDome', 'mdGap', 'mdRim', 'mdPair', 'mdDepth', 'mdFloor', 'mdDraft', 'mdClear', 'mdFlange', 'mdRibH', 'mdInfo', 'sampleRow',
   'projNew', 'projOpen', 'projSave', 'projFile', 'langSel', 'fontDefault', 'fontRemove',
   'tab2d', 'tab3d', 'view2d', 'view3d', 'badge3d', 'status', 'msg', 'v2Fill', 'v2Line', 'modeView2d', 'editbar', 'edInfo', 'edScope', 'edDel', 'edMinus', 'edPlus', 'edStep', 'edHoles', 'edColor', 'edClear', 'edCut', 'edCutW', 'edText', 'edDrop', 'textDlg', 'tdText', 'tdSize', 'tdColor',
@@ -40,6 +40,7 @@ const el = {};
 
 const S = {
   edits: [],
+  patHint: null,   // 닫힌 판에서 화면에만 그리는 무늬 (모델에는 없음)
   layout: [],      // 조각 배치 (무늬를 깐 뒤 좌표만 옮김) — 편집과 따로 돈다
   groups: [],
   arrange: false,
@@ -680,21 +681,33 @@ async function compute() {
       bgColor: S.bgColor,
       baseColor: S.moldBase,
       keep: el.mpKeep ? el.mpKeep.value : 'painted',
+      sheet: sheetOn(),
     });
     S.silModel = { ...m, layers: m.layers.map((l) => ({ ...l })) }; // 몰드는 무늬가 아니라 원래 실루엣 기준
     S.model = m = r.model;
+    S.patHint = r.info.sheet ? r.info.hint : null;   // 닫힌 판일 때 화면에만 보여 줄 무늬 (내보내지 않음)
     // 무늬를 다 깐 뒤에 조각 배치를 입힌다 (편집 파이프라인 밖 — 무늬는 그대로 두고 자리만 옮김)
     if (S.layout.length) applyLayout(m, S.layout);
     S.groups = S.arrange ? groupsOf(m) : [];
     const msgs = [];
-    if (r.info.noInner) msgs.push(T('도형이 벽 폭보다 얇아 무늬가 들어갈 자리가 없습니다. 벽 폭을 줄이거나 너비를 키우세요.'));
-    else if (r.info.empty) msgs.push(T('무늬가 하나도 들어가지 않았습니다. 간격을 좁혀 보세요.'));
-    if (msgs.length) warnings.push('⚠ ' + msgs.join(' '));
-    el.mpInfo.textContent = msgs.length ? '' : T('벽 {w}mm · 선 {l}mm · 조각 {n}개', { w: r.info.wall, l: r.info.lineWidth, n: m.ringCount })
-      + (r.info.fill ? T(' · 구멍 {a}mm² 채움', { a: r.info.fillArea }) : '');
-    el.mpInfo.style.color = msgs.length ? '#c92a2a' : '';
-    if (msgs.length) el.mpInfo.textContent = msgs[0];
-  } else { S.silModel = null; S.groups = []; if (el.mpInfo) el.mpInfo.textContent = ''; }
+    if (r.info.sheet) {
+      // 닫힌 판: 화면 무늬는 미리보기일 뿐이고 실제로는 슬라이서가 채운다
+      const so = sheetOpts();
+      const nm = (PATTERNS.find((x) => x.id === el.mpKind.value) || {}).name || '';
+      el.mpInfo.textContent = T('닫힌 판 {t}mm · 인필 {i} {d}% — 무늬는 슬라이서가 채웁니다 (3MF에 설정이 같이 들어갑니다)',
+        { t: Math.max(0.4, parseFloat(el.thick.value) || 3), i: so.infill, d: so.density })
+        + (INFILL_EXACT[el.mpKind.value] ? '' : T(' · {n}은 슬라이서에 없어 벌집으로 나갑니다', { n: nm }));
+      el.mpInfo.style.color = '';
+    } else {
+      if (r.info.noInner) msgs.push(T('도형이 벽 폭보다 얇아 무늬가 들어갈 자리가 없습니다. 벽 폭을 줄이거나 너비를 키우세요.'));
+      else if (r.info.empty) msgs.push(T('무늬가 하나도 들어가지 않았습니다. 간격을 좁혀 보세요.'));
+      if (msgs.length) warnings.push('⚠ ' + msgs.join(' '));
+      el.mpInfo.textContent = msgs.length ? '' : T('벽 {w}mm · 선 {l}mm · 조각 {n}개', { w: r.info.wall, l: r.info.lineWidth, n: m.ringCount })
+        + (r.info.fill ? T(' · 구멍 {a}mm² 채움', { a: r.info.fillArea }) : '');
+      el.mpInfo.style.color = msgs.length ? '#c92a2a' : '';
+      if (msgs.length) el.mpInfo.textContent = msgs[0];
+    }
+  } else { S.silModel = null; S.groups = []; S.patHint = null; if (el.mpInfo) el.mpInfo.textContent = ''; }
   // 편집 도구 줄은 checkSel() 에서 먼저 정해지는데, 채우기 가능 여부는 여기서야 결정된다 → 다시 맞춘다
   if (el.mpOn) updateEditBar();
   if (S.mode === 'text') {
@@ -843,6 +856,15 @@ function render2d() {
     sv.insertBefore(pl, sv.firstChild);
   }
   el.bucketBar.style.display = S.view === '2d' && (S.mode === 'image' || S.mode === 'text') ? '' : 'none';
+  // 닫힌 판: 슬라이서가 채울 무늬를 흐리게 미리 보여 준다 (모델에는 없고 내보내지도 않는다)
+  if (S.patHint && S.patHint.length) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const hp = document.createElementNS(NS, 'path');
+    hp.setAttribute('class', 'pathint');
+    hp.setAttribute('d', S.patHint.map((q) => 'M' + q.map((pt) => (pt.X / 1000).toFixed(3) + ' ' + (pt.Y / 1000).toFixed(3)).join('L') + 'Z').join(''));
+    Object.entries({ fill: 'rgba(255,255,255,.55)', 'fill-rule': 'evenodd', stroke: 'none', 'pointer-events': 'none' }).forEach(([k, v]) => hp.setAttribute(k, v));
+    sv.appendChild(hp);
+  }
   // 3D 출력에 너무 가는 부분 표시 (빨강)
   const thinOn = S.thinPolys && S.thinPolys.length && el.preset.value !== 'laser';
   el.thinBtn.classList.toggle('hide', !thinOn);
@@ -2443,6 +2465,7 @@ function solidOpts() {
     ring: { on: el.ringOn.checked, list: (ringFromInputs(), S.rings.map((r) => ({ ...r }))) },
     edge: { type: el.edgeType.value, size: nv(el.edgeSize, 0.6, 0.1), onColor: el.edgeColor.checked, onBase: el.edgeBase.checked },
     keycap: kcOpts(),
+    sheet: sheetOpts(),        // 닫힌 판이면 3MF 에 슬라이서 설정을 같이 싣는다
     mold: {
       on: el.mdOn.checked && el.mpOn.checked,
       out: el.mdOut.value,
@@ -2914,12 +2937,22 @@ function updateMpUi() {
   const k = el.mpKind.value;
   el.mpSpokesRow.style.display = k === 'web' || k === 'spokes' || k === 'rings' ? '' : 'none';
   el.mpAngle.parentElement.style.opacity = k === 'rings' ? 0.5 : 1;
+  document.body.classList.toggle('sheet-on', sheetOn());
+}
+/** '닫힌 판' 으로 낼지 — 무늬를 구멍으로 뚫지 않고 슬라이서 인필에 맡긴다 */
+const sheetOn = () => !!(el.mpOn && el.mpOn.checked && el.mpHow && el.mpHow.value === 'sheet');
+/** 닫힌 판일 때 3MF 에 실어 보낼 슬라이서 설정 */
+function sheetOpts() {
+  if (!sheetOn()) return null;
+  const k = el.mpKind.value;
+  return { on: true, infill: INFILL_OF[k] || 'honeycomb', density: Math.max(5, Math.min(90, parseInt(el.mpDens.value, 10) || 30)) };
 }
 [el.mpOn, el.mpKind, el.mpColor, el.mpFill, el.mpFillColor].forEach((e) => e.addEventListener('change', () => (updateMpUi(), el.mpOn.checked || setArrange(false), updateArrUi(), schedule(0))));
 el.mpOn.addEventListener('change', () => autoMode('mpOn'));
 el.mdOn.addEventListener('change', () => autoMode('mdOn'));
 [el.mpW, el.mpPitch, el.mpWall, el.mpAngle, el.mpSpokes].forEach((e) => e.addEventListener('input', () => schedule()));
 el.mpKeep.addEventListener('change', () => schedule(0));
+[el.mpHow, el.mpDens].forEach((e) => e && e.addEventListener('change', () => (updateMpUi(), schedule(0))));
 function updateMdUi() {
   el.mdOpts.classList.toggle('hide', !el.mdOn.checked);
   const press = el.mdKind.value === 'press';

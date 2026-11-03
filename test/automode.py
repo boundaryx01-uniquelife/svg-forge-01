@@ -8,7 +8,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={'width': 1366, 'height': 820}, locale='ko-KR')
     errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html')
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html')
     pg.set_input_files('#file', 'in/logo.png')
     time.sleep(3)
     mode = lambda: pg.evaluate("()=>document.body.dataset.mode")

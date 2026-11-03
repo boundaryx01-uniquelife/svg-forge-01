@@ -5,7 +5,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader'])
     pg=b.new_page(viewport={'width':1280,'height':800}, locale='ko-KR')
     errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(2.5)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(2.5)
     seen=[]; stuck=0
     for i in range(60):
         pg.keyboard.press('Tab')

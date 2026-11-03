@@ -6,7 +6,7 @@ import time, os, json, sys, trimesh
 
 OUT = os.environ.get('WT_OUT', '/tmp/wt_out')
 os.makedirs(OUT, exist_ok=True)
-APP = 'file:///home/claude/svg-forge/dist/svg-forge.html'
+APP = 'file:///home/claude/svg-forge-01/dist/svg-forge.html'
 bad = 0
 def check(label, ok, extra=''):
     global bad

@@ -4,7 +4,7 @@ def info(pg): return pg.evaluate("()=>{const m=window.__S&&0;return document.que
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':760},locale='ko-KR')
     errs=[]; pg.on('pageerror',lambda e:errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); pg.set_input_files('#file','in/logo.png'); time.sleep(3)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); pg.set_input_files('#file','in/logo.png'); time.sleep(3)
     r={}
     def st(): return pg.inner_text('#status').split('\n')[0]
     def click_shape(fx,fy):

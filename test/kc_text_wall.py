@@ -3,7 +3,7 @@ import time, json
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':760},locale='ko-KR')
     errs=[]; pg.on('pageerror',lambda e:errs.append(str(e)))
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); time.sleep(1)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); time.sleep(1)
     pg.click('#modeText') if pg.query_selector('#modeText') else pg.click('text=텍스트')
     time.sleep(1); pg.fill('#text','A') if pg.query_selector('#text') else None
     r={'kcVisible':pg.is_visible('#kcOn'),'wallVisible':pg.is_visible('#wallOn')}

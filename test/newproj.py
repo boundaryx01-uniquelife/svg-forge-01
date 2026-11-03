@@ -7,7 +7,7 @@ with sync_playwright() as p:
     pg = c.new_page()
     errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.on('dialog', lambda d: d.accept())      # 확인 창 수락
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html')
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html')
     pg.set_input_files('#file','in/logo.png'); time.sleep(3.5)
     r={'불러온뒤_상태': pg.inner_text('#status').split('\n')[0],
        '자동저장켜짐': pg.evaluate("()=>window.__svgforge.prefs.autosave")}

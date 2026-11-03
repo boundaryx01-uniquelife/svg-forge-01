@@ -4,8 +4,8 @@ from PIL import Image
 import cairosvg, ezdxf, trimesh
 import xml.etree.ElementTree as ET
 
-OUT = '/home/claude/svg-forge/test/out/'
-IN = '/home/claude/svg-forge/test/in/'
+OUT = '/home/claude/svg-forge-01/test/out/'
+IN = '/home/claude/svg-forge-01/test/in/'
 ok = True
 def check(cond, msg):
     global ok

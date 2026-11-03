@@ -2,7 +2,7 @@ from playwright.sync_api import sync_playwright
 import time
 with sync_playwright() as p:
     b=p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader']); pg=b.new_page(viewport={'width':1366,'height':657},locale='ko-KR')
-    pg.goto('file:///home/claude/svg-forge/dist/svg-forge.html'); pg.set_input_files('#file','in/multi.png'); time.sleep(3)
+    pg.goto('file:///home/claude/svg-forge-01/dist/svg-forge.html'); pg.set_input_files('#file','in/multi.png'); time.sleep(3)
     r={}
     r['ring_dis']=pg.is_disabled('#ringOn')
     pg.check('#baseOn'); r['ring_en']=not pg.is_disabled('#ringOn')
