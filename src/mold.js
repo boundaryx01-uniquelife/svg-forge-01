@@ -203,6 +203,105 @@ export function patternPaths(kind, bb, o = {}) {
   return union(polys);
 }
 
+/** 테두리에 낼 결합 구멍 자리 — 바깥 윤곽을 inset 만큼 안으로 들인 선 위에 고르게 */
+export function joinPoints(sil, { n = 6, inset = 3, hang = false } = {}) {
+  const line = offset(sil, -Math.max(0.2, inset));
+  if (!line.length) return [];
+  let best = line[0], ba = 0;
+  for (const p of line) {
+    const a2 = Math.abs(ClipperLib.Clipper.Area(p));
+    if (a2 > ba) (ba = a2), (best = p);
+  }
+  const pts = best.map((q) => [q.X / SC, q.Y / SC]);
+  const seg = [];
+  let total = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a3 = pts[i], b3 = pts[(i + 1) % pts.length];
+    const d = Math.hypot(b3[0] - a3[0], b3[1] - a3[1]);
+    seg.push(d); total += d;
+  }
+  if (total < 1) return [];
+  const cnt = Math.max(2, Math.round(n));
+  // 걸이 구멍은 맨 위(가장 y 가 작은 점)에서 시작하도록 돌려 놓는다
+  let start = 0;
+  if (hang) {
+    let by = Infinity;
+    pts.forEach((q, i) => { if (q[1] < by) (by = q[1]), (start = i); });
+  }
+  let off = 0;
+  for (let i = 0; i < start; i++) off += seg[i];
+  const out = [];
+  for (let k = 0; k < cnt; k++) {
+    let want = (off + (total * k) / cnt) % total, i = 0;
+    while (want > seg[i]) (want -= seg[i], i = (i + 1) % pts.length);
+    const a3 = pts[i], b3 = pts[(i + 1) % pts.length], d = seg[i] || 1;
+    out.push([a3[0] + ((b3[0] - a3[0]) * want) / d, a3[1] + ((b3[1] - a3[1]) * want) / d]);
+  }
+  return out;
+}
+const circlePath = (cx, cy, r, n = 32) => {
+  const o = [];
+  for (let i = 0; i < n; i++) {
+    const t = (2 * Math.PI * i) / n;
+    o.push({ X: Math.round((cx + r * Math.cos(t)) * SC), Y: Math.round((cy + r * Math.sin(t)) * SC) });
+  }
+  return o;
+};
+export const joinHolePaths = (pts, d) => pts.map(([x, y]) => circlePath(x, y, Math.max(0.3, d / 2)));
+
+/** 두 장을 붙일 연결 부품 — 핀(머리 달린 기둥) 과 너트(눌러 끼우는 고리).
+ *  사람이 슬라이서에서 구멍 수만큼 복제해 쓴다. */
+export function buildJoinParts(o = {}) {
+  const j = o.join;
+  if (!j || !j.on) return [];
+  const d = Math.max(1.2, j.d ?? 3);
+  const th = Math.max(0.4, o.thickness ?? 3);
+  const tol = 0.15;
+  const headD = d + 2.4, headH = 1.0;
+  const shaftH = 2 * th + 1.2;                       // 두 장을 꿰고 1.2mm 남게
+  const x0 = (o.joinX ?? 0), y0 = (o.joinY ?? 0);
+  const color = o.joinColor || '#2f2f2f';
+  const mk = (name, paths, z0, z1) => {
+    const pos = beveledSolid(paths, z0, z1, { type: 'chamfer', size: 0.001 });
+    if (!pos.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+    g.computeVertexNormals();
+    return { name, color, geom: g, z0, z1, role: 'joint' };
+  };
+  const out = [];
+  // 핀 — 머리 + 기둥 (한 솔리드로 쌓는다)
+  const pin = loftSolid([
+    { z0: 0, z1: headH, paths: [circlePath(x0, y0, headD / 2, 48)] },
+    { z0: headH, z1: headH + shaftH, paths: [circlePath(x0, y0, (d - tol) / 2, 48)] },
+  ]);
+  if (pin.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pin, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((pin.length / 3) * 2), 2));
+    g.computeVertexNormals();
+    out.push({ name: '연결 핀', color, geom: g, z0: 0, z1: headH + shaftH, role: 'joint' });
+  }
+  // 너트 — 기둥에 눌러 끼우는 고리 (안지름을 기둥보다 조금 작게)
+  const nx = x0 + headD + 2;
+  const ring = clip(CT.ctDifference, [circlePath(nx, y0, headD / 2, 48)], [circlePath(nx, y0, (d - tol - 0.35) / 2, 48)], PF.pftNonZero);
+  const nut = mk('연결 너트', ring, 0, 1.6);
+  if (nut) out.push(nut);
+  return out;
+}
+
+/** 결합 구멍을 실루엣에서 덜어낸다 (두 장을 붙일 리벳 자리) */
+function joinCut(sil, o, info) {
+  const j = o.join;
+  if (!j || !j.on) return sil;
+  const pts = joinPoints(sil, { n: j.n, inset: j.inset, hang: j.hang });
+  if (!pts.length) return sil;
+  info.joinPts = pts;
+  info.joinD = j.d;
+  return diff(sil, joinHolePaths(pts, j.d));
+}
+
 /* ───────────────────────── 본체 조립 ───────────────────────── */
 
 /**
@@ -242,13 +341,16 @@ export function applyPattern(model, o = {}) {
   if (o.sheet) {
     const bb = bboxOf(sil);
     const hint = inter(patternPaths(o.pattern, bb, { width: lw, pitch: o.pitch, angle: o.angle, spokes: o.spokes }), sil);
-    const items = buildItems(clean(sil, 0.02).map(toRing), model.tol);
+    const jh = joinCut(sil, o, info);
+    const items = buildItems(clean(jh, 0.02).map(toRing), model.tol);
     const col = o.color || (model.layers[0] && model.layers[0].color) || '#000000';
     return {
       model: { ...model, layers: [{ color: col, items }], ringCount: items.length, nodeCount: items.reduce((t, x) => t + x.ring.length, 0) },
       info: { ...info, sheet: true, hint, wall: 0, lineWidth: 0 },
     };
   }
+
+  sil = joinCut(sil, o, info);     // 결합 구멍은 벽·무늬를 만들기 전에 덜어낸다
 
   // 1-2) 칠해 둔 다른 색은 그대로 남긴다.
   //      가장 넓은 색이 '바탕'(무늬가 깔리는 곳)이고, 나머지 색 면은 무늬에 먹히지 않고 제 색으로 남는다.

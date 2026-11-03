@@ -15,7 +15,7 @@ import { SAMPLES, sampleSvg, samplePaths } from './samples.js';
 import { potracePathsToRings } from './pathparse.js';
 import { toFillSvg, toLaserSvg, toDxf, laserModel } from './export.js';
 import { printabilityReport } from './solid.js';
-import { buildPartGeometries, buildPressScene, buildStlBlob, build3mfBlob } from './mesh.js';
+import { buildPartGeometries, buildPressScene, buildStlBlob, build3mfBlob, meshCheck } from './mesh.js';
 import builtinFontData from '../assets/NotoSansKR-Bold-subset.otf';
 import hanjaFontData from '../assets/NotoSansCJKkr-Bold-hanja.otf';
 import { CSS3DRenderer, CSS3DObject, CSS3DSprite } from 'three/examples/jsm/renderers/CSS3DRenderer.js';
@@ -32,7 +32,7 @@ const el = {};
   'text', 'fontSel', 'fontFileBtn', 'fontFile', 'fontLocalBtn', 'localFontRow', 'localFontSel', 'align', 'lineH', 'lineHVal',
   'width', 'heightOut', 'tol', 'btnFill', 'btnLaser', 'btnDxf', 'btnStl', 'btn3mf', 'laserSingle', 'thick', 'stepAuto', 'stepZero', 'colorHeights', 'baseOn', 'baseOpts', 'baseShape', 'baseMargin', 'baseH', 'baseColor', 'baseFill', 'baseFillRow', 'baseFillLbl', 'baseImgBtn', 'baseImgFile', 'baseStretch', 'baseStretchLbl', 'textMode', 'ringType', 'ringSel', 'ringAdd', 'ringDel', 'charChips', 'charHint', 'charEdit', 'chScale', 'chScaleVal', 'chRot', 'chRotVal', 'chW', 'chH', 'chDz', 'chColor', 'chReset', 'chDx', 'chDy', 'chResetAll', 'dimsBtn', 'homeBtn', 'undoBtn', 'redoBtn', 'helpBtn', 'help', 'kerf', 'laserOpsBtn', 'laserDlg', 'laserRows', 'prefsBtn', 'prefs', 'hist', 'appVer', 'pDimColor', 'pDimSize', 'pBg2d', 'pBg3d', 'pHints', 'pAutosave', 'pResetCtl', 'pResetPrefs', 'cube', 'dimLabels', 'borderOn', 'borderOpts', 'borderFull', 'borderW', 'borderH', 'ringOn', 'ringOpts', 'ringPos', 'ringOuter', 'ringHole', 'ringDx', 'ringDy', 'ringReset', 'edgeType', 'edgeSize', 'edgeOpts', 'edgeColor', 'edgeBase', 'kcOn', 'kcOpts', 'kcU', 'kcColor', 'kcH', 'kcInset', 'kcWall', 'kcTol', 'kcMode', 'kcDepth', 'kcEdge', 'kcEdgeSize', 'kcPartR', 'kcPartRType', 'kcBodyR', 'kcInnerR', 'kcStem', 'kcInfo', 'wallOn', 'wallOpts', 'wallW', 'wallH', 'wallGap', 'wallColor', 'tdTitle', 'tdPrint', 'tdSw', 'tdEst', 'tdMoveRow', 'tdMove', 'tdHint', 'tdDel', 'edTextEdit', 'txtSw', 'txtSwEst', 'thinBtn', 'bucketBar', 'bucketBtn', 'bucketCol', 'arrBar', 'arrBtn', 'arrSplit', 'arrSpread', 'arrReset', 'arrInfo', 'tabPress', 'viewPress', 'pressGL', 'pressHeat', 'pressHome', 'pressPlay', 'pressRst', 'pressPos', 'pressStage', 'pressInfo',
   'tabSim', 'viewSim', 'simCv', 'simHead', 'simPlay', 'simRst', 'simPos', 'simTime', 'simSpd', 'simCut', 'simEng', 'simTrv', 'simInfo',
-  'mpOn', 'mpOpts', 'mpKind', 'mpColor', 'mpFill', 'mpFillColor', 'mpW', 'mpPitch', 'mpWall', 'mpAngle', 'mpSpokes', 'mpSpokesRow', 'mpInfo', 'mpKeep', 'mpHow', 'mpDens',
+  'mpOn', 'mpOpts', 'mpKind', 'mpColor', 'mpFill', 'mpFillColor', 'mpW', 'mpPitch', 'mpWall', 'mpAngle', 'mpSpokes', 'mpSpokesRow', 'mpInfo', 'mpKeep', 'mpHow', 'mpDens', 'mpJoin', 'mpJoinN', 'mpJoinD', 'mpJoinIn',
   'mdOn', 'mdOpts', 'mdKind', 'mdOut', 'mdColor', 'mdDome', 'mdGap', 'mdRim', 'mdPair', 'mdDepth', 'mdFloor', 'mdDraft', 'mdClear', 'mdFlange', 'mdRibH', 'mdInfo', 'sampleRow',
   'projNew', 'projOpen', 'projSave', 'projFile', 'langSel', 'fontDefault', 'fontRemove',
   'tab2d', 'tab3d', 'view2d', 'view3d', 'badge3d', 'status', 'msg', 'v2Fill', 'v2Line', 'modeView2d', 'editbar', 'edInfo', 'edScope', 'edDel', 'edMinus', 'edPlus', 'edStep', 'edHoles', 'edColor', 'edClear', 'edCut', 'edCutW', 'edText', 'edDrop', 'textDlg', 'tdText', 'tdSize', 'tdColor',
@@ -682,6 +682,7 @@ async function compute() {
       baseColor: S.moldBase,
       keep: el.mpKeep ? el.mpKeep.value : 'painted',
       sheet: sheetOn(),
+      join: joinOpts(),
     });
     S.silModel = { ...m, layers: m.layers.map((l) => ({ ...l })) }; // 몰드는 무늬가 아니라 원래 실루엣 기준
     S.model = m = r.model;
@@ -2467,6 +2468,7 @@ function solidOpts() {
     keycap: kcOpts(),
     sheet: sheetOpts(),        // 닫힌 판이면 3MF 에 슬라이서 설정을 같이 싣는다
     mold: {
+      join: joinOpts(),        // 연결 핀·너트를 같이 만들지
       on: el.mdOn.checked && el.mpOn.checked,
       out: el.mdOut.value,
       depth: nv(el.mdDepth, 4, 0.4), floor: nv(el.mdFloor, 2, 0.6),
@@ -2524,7 +2526,7 @@ function rebuild3d() {
       if (mi.domeAuto && Math.abs(parseFloat(el.mdDome.value) - mi.domeH) > 0.01) el.mdDome.value = mi.domeH.toFixed(1);
       el.mdInfo.textContent = T('틀 {w} × {d} mm · 돔 {h}mm · 간격 {g}mm · 테두리 {r}mm · 늘어남 {s}%', {
         w: mi.size[0].toFixed(1), d: mi.size[1].toFixed(1), h: mi.domeH, g: mi.gap, r: mi.rim, s: (mi.stretch * 100).toFixed(0),
-      });
+      }) + T(' · 틀은 PETG 권장 (PLA 틀은 열에 주저앉습니다)');
       el.mdInfo.style.color = '';
     } else {
       el.mdInfo.textContent = T('몰드 {w} × {d} × {h} mm · 구배 {a}° · 여유 {c}mm', {
@@ -2938,9 +2940,21 @@ function updateMpUi() {
   el.mpSpokesRow.style.display = k === 'web' || k === 'spokes' || k === 'rings' ? '' : 'none';
   el.mpAngle.parentElement.style.opacity = k === 'rings' ? 0.5 : 1;
   document.body.classList.toggle('sheet-on', sheetOn());
+  document.body.classList.toggle('join-on', !!(el.mpJoin && el.mpOn.checked && el.mpJoin.checked));
 }
 /** '닫힌 판' 으로 낼지 — 무늬를 구멍으로 뚫지 않고 슬라이서 인필에 맡긴다 */
 const sheetOn = () => !!(el.mpOn && el.mpOn.checked && el.mpHow && el.mpHow.value === 'sheet');
+/** 테두리 결합 구멍 — 성형한 두 장을 핀·너트로 붙일 자리 */
+function joinOpts() {
+  if (!el.mpJoin || !el.mpOn.checked || !el.mpJoin.checked) return null;
+  return {
+    on: true,
+    n: Math.max(2, Math.min(24, parseInt(el.mpJoinN.value, 10) || 6)),
+    d: Math.max(1.2, parseFloat(el.mpJoinD.value) || 3),
+    inset: Math.max(1, parseFloat(el.mpJoinIn.value) || 3),
+    hang: true,
+  };
+}
 /** 닫힌 판일 때 3MF 에 실어 보낼 슬라이서 설정 */
 function sheetOpts() {
   if (!sheetOn()) return null;
@@ -2952,7 +2966,7 @@ el.mpOn.addEventListener('change', () => autoMode('mpOn'));
 el.mdOn.addEventListener('change', () => autoMode('mdOn'));
 [el.mpW, el.mpPitch, el.mpWall, el.mpAngle, el.mpSpokes].forEach((e) => e.addEventListener('input', () => schedule()));
 el.mpKeep.addEventListener('change', () => schedule(0));
-[el.mpHow, el.mpDens].forEach((e) => e && e.addEventListener('change', () => (updateMpUi(), schedule(0))));
+[el.mpHow, el.mpDens, el.mpJoin, el.mpJoinN, el.mpJoinD, el.mpJoinIn].forEach((e) => e && e.addEventListener('change', () => (updateMpUi(), schedule(0))));
 function updateMdUi() {
   el.mdOpts.classList.toggle('hide', !el.mdOn.checked);
   const press = el.mdKind.value === 'press';
@@ -3826,10 +3840,22 @@ el.btnDxf.onclick = () => {
   if (!S.model) return;
   download(new Blob([toDxf(laserOut(), { single: el.laserSingle.checked })], { type: 'application/dxf' }), `${safeBase()}.dxf`);
 };
+/** 내보낸 뒤 '닫힌 메시인지' 를 알려 준다 — 슬라이서가 모델 복구를 띄울 파일인지 미리 알 수 있게 */
+function meshNote() {
+  try {
+    const c = meshCheck(S.model, solidOpts());
+    if (c.open < 0) return T('파트 {n}개', { n: c.parts });
+    return c.open === 0
+      ? T('✅ 닫힌 메시 · 파트 {n}개', { n: c.parts })
+      : T('⚠ 열린 모서리 {o}곳 — 슬라이서가 복구할 수 있습니다', { o: c.open });
+  } catch (e) { return ''; }
+}
 el.btnStl.onclick = () => {
   if (!S.model) return;
   const blob = buildStlBlob(S.model, solidOpts());
-  if (blob) download(blob, `${safeBase()}.stl`);
+  if (!blob) return;
+  download(blob, `${safeBase()}.stl`);
+  setMsg([T('STL 저장: {name} · {m}', { name: escapeHtml(safeBase() + '.stl'), m: meshNote() })]);
 };
 el.btn3mf.onclick = async () => {
   if (!S.model) return;
@@ -3837,8 +3863,12 @@ el.btn3mf.onclick = async () => {
   if (!blob) return;
   download(blob, `${safeBase()}.3mf`);
   const f = blob.filaments || [];
-  if (f.length > 1)
-    setMsg([T('3MF 저장: 필라멘트 {n}개 — {list}', { n: f.length, list: f.map((x) => `${T('{n}번', { n: x.n })} <i class="sw" style="background:${x.color}"></i>${x.color}`).join(' · ') })]);
+  const note = meshNote();
+  setMsg([
+    f.length > 1
+      ? T('3MF 저장: 필라멘트 {n}개 — {list}', { n: f.length, list: f.map((x) => `${T('{n}번', { n: x.n })} <i class="sw" style="background:${x.color}"></i>${x.color}`).join(' · ') }) + ' · ' + note
+      : T('3MF 저장: {name} · {m}', { name: escapeHtml(safeBase() + '.3mf'), m: note }),
+  ]);
 };
 
 window.__svgforge = S;

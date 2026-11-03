@@ -5,7 +5,7 @@ import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildParts, beveledSolid } from './solid.js';
 import { buildKeycap } from './keycap.js';
-import { buildMold, buildPressMold, patternFor, pressDome } from './mold.js';
+import { buildMold, buildPressMold, patternFor, pressDome, buildJoinParts } from './mold.js';
 
 /** 파트(도형+높이) → 지오메트리 */
 export function partGeometry(part) {
@@ -63,6 +63,9 @@ export function buildPartGeometries(model, opts) {
     }
     for (const p of r.parts) out.push({ name: p.name, color: p.color, geometry: p.geom, z0: p.z0, z1: p.z1, role: p.role });
     info.mold = r.info;
+    // 두 장을 붙일 연결 부품 — 본체 오른쪽에 나란히
+    for (const jp of buildJoinParts({ ...md, thickness: opts.thickness, joinX: (r.info.bbox ? r.info.bbox[2] : model.width) + 8, joinY: 0 }))
+      out.push({ name: jp.name, color: jp.color, geometry: jp.geom, z0: jp.z0, z1: jp.z1, role: jp.role });
     if (r.info.bbox) { // 카메라·치수가 몰드까지 포함하도록 범위를 넓힘
       const b = info.bbox || [0, 0, model.width, model.height];
       const mb = r.info.bbox;
@@ -162,7 +165,7 @@ function groupParts(parts, objs, title, opts) {
   const molds = parts.map((p, i) => (p.role === 'mold' ? i : -1)).filter((i) => i >= 0);
   if (!molds.length) return [{ name: title, objs, set: sheet }];
   const out = [];
-  const bodyIdx = parts.map((p, i) => (p.role === 'mold' ? -1 : i)).filter((i) => i >= 0);
+  const bodyIdx = parts.map((p, i) => (p.role === 'mold' || p.role === 'joint' ? -1 : i)).filter((i) => i >= 0);
   if (bodyIdx.length) out.push({ name: title, objs: bodyIdx.map((i) => objs[i]), set: sheet });
   // 틀은 이름이 같은 것끼리 (수틀·암틀·몰드)
   const by = new Map();
@@ -172,7 +175,41 @@ function groupParts(parts, objs, title, opts) {
     by.get(k).push(objs[i]);
   }
   for (const [name, list] of by) out.push({ name, objs: list, set: MOLD_SET });
+  const joint = parts.map((p, i) => (p.role === 'joint' ? objs[i] : null)).filter(Boolean);
+  if (joint.length) out.push({ name: '연결 부품', objs: joint, set: null });
   return out;
+}
+
+/** 메시가 닫혀 있는지 — 모서리를 두 면이 나눠 쓰지 않으면 샌 것.
+ *  내보낼 때 한 번 세어 보여 준다 (슬라이서가 "모델 복구" 를 띄울 파일인지 알 수 있게). */
+export function openEdges(geometry) {
+  const p = geometry.getAttribute('position').array;
+  const n = p.length / 9;
+  if (n > 400000) return -1;                       // 너무 크면 재지 않는다
+  const E = new Map();
+  const key = (i) => `${p[3 * i].toFixed(3)},${p[3 * i + 1].toFixed(3)},${p[3 * i + 2].toFixed(3)}`;
+  for (let t = 0; t < n; t++) {
+    for (let e = 0; e < 3; e++) {
+      const a = key(3 * t + e), b = key(3 * t + ((e + 1) % 3));
+      const k = a < b ? a + '|' + b : b + '|' + a;
+      E.set(k, (E.get(k) || 0) + 1);
+    }
+  }
+  let o = 0;
+  for (const v of E.values()) if (v !== 2) o++;
+  return o;
+}
+/** 내보낼 파트들의 닫힘 상태 → { parts, open } (open < 0 이면 재지 않음) */
+export function meshCheck(model, opts) {
+  const parts = buildPartGeometries(model, opts);
+  let open = 0;
+  for (const p of parts) {
+    const n = openEdges(p.geometry);
+    if (n < 0) { open = -1; break; }
+    open += n;
+  }
+  for (const p of parts) p.geometry.dispose();
+  return { parts: parts.length, open };
 }
 
 export function build3mfFiles(model, opts, title = 'SVG Forge') {
