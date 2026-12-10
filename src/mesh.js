@@ -73,6 +73,11 @@ export function buildPartGeometries(model, opts) {
       info.size = [info.bbox[2] - info.bbox[0], info.bbox[3] - info.bbox[1], Math.max((info.size || [0, 0, 0])[2] || 0, r.info.size[2])];
     }
   }
+  if (!md && opts.mold && opts.mold.join && opts.mold.join.on) {
+    // 틀 없이 결합 구멍만 켠 경우에도 끼울 핀·너트를 같이 만든다
+    for (const jp of buildJoinParts({ ...opts.mold, thickness: opts.thickness, joinX: model.width + 8, joinY: 0 }))
+      out.push({ name: jp.name, color: jp.color, geometry: jp.geom, z0: jp.z0, z1: jp.z1, role: jp.role });
+  }
   out.info = info;
   return out;
 }
@@ -103,13 +108,18 @@ export function buildPressScene(model, opts) {
 export function buildStlBlob(model, opts) {
   const parts = buildPartGeometries(model, opts);
   if (!parts.length) return null;
+  const check = partsCheck(parts);
   const merged = parts.length === 1 ? parts[0].geometry : mergeGeometries(parts.map((l) => l.geometry));
+  // STL 은 파트를 한 덩어리로 합친다 → 맞닿은 파트는 면 4개가 모서리를 같이 써서, 파트가 각각 닫혀 있어도 합친 메시는 안 닫힌다
+  check.merged = parts.length > 1 && check.open === 0 ? openEdges(merged) : check.open;
   const mesh = new THREE.Mesh(merged, new THREE.MeshBasicMaterial());
   mesh.updateMatrixWorld(true);
   const dv = new STLExporter().parse(mesh, { binary: true });
   parts.forEach((l) => l.geometry.dispose());
   merged.dispose();
-  return new Blob([dv], { type: 'model/stl' });
+  const blob = new Blob([dv], { type: 'model/stl' });
+  blob.check = check;
+  return blob;
 }
 
 // ---------- 3MF ----------
@@ -163,7 +173,7 @@ const sheetSet = (infill, density) => ({
 function groupParts(parts, objs, title, opts) {
   const sheet = opts && opts.sheet && opts.sheet.on ? sheetSet(opts.sheet.infill, opts.sheet.density) : null;
   const molds = parts.map((p, i) => (p.role === 'mold' ? i : -1)).filter((i) => i >= 0);
-  if (!molds.length) return [{ name: title, objs, set: sheet }];
+  if (!molds.length && !parts.some((p) => p.role === 'joint')) return [{ name: title, objs, set: sheet }];
   const out = [];
   const bodyIdx = parts.map((p, i) => (p.role === 'mold' || p.role === 'joint' ? -1 : i)).filter((i) => i >= 0);
   if (bodyIdx.length) out.push({ name: title, objs: bodyIdx.map((i) => objs[i]), set: sheet });
@@ -199,17 +209,22 @@ export function openEdges(geometry) {
   for (const v of E.values()) if (v !== 2) o++;
   return o;
 }
-/** 내보낼 파트들의 닫힘 상태 → { parts, open } (open < 0 이면 재지 않음) */
-export function meshCheck(model, opts) {
-  const parts = buildPartGeometries(model, opts);
+/** 이미 만든 파트들의 닫힘 상태 → { parts, open } (open < 0 이면 재지 않음) — 내보낼 때 만든 지오메트리를 그대로 잰다 */
+function partsCheck(parts) {
   let open = 0;
   for (const p of parts) {
     const n = openEdges(p.geometry);
     if (n < 0) { open = -1; break; }
     open += n;
   }
-  for (const p of parts) p.geometry.dispose();
   return { parts: parts.length, open };
+}
+/** 내보낼 파트들의 닫힘 상태 → { parts, open } (open < 0 이면 재지 않음) */
+export function meshCheck(model, opts) {
+  const parts = buildPartGeometries(model, opts);
+  const r = partsCheck(parts);
+  for (const p of parts) p.geometry.dispose();
+  return r;
 }
 
 export function build3mfFiles(model, opts, title = 'SVG Forge') {
@@ -220,6 +235,7 @@ export function build3mfFiles(model, opts, title = 'SVG Forge') {
   const extruderOf = new Map();
   for (const c of colors) if (!extruderOf.has(c)) extruderOf.set(c, extruderOf.size + 1);
 
+  const check = partsCheck(parts);
   const objs = [];
   let body = '';
   parts.forEach((p, i) => {
@@ -277,6 +293,7 @@ export function build3mfFiles(model, opts, title = 'SVG Forge') {
   return {
     files: { '[Content_Types].xml': ct, '_rels/.rels': rels, '3D/3dmodel.model': modelXml, 'Metadata/model_settings.config': cfg },
     filaments: [...extruderOf.entries()].map(([color, n]) => ({ n, color })),
+    check,
   };
 }
 
@@ -358,5 +375,6 @@ export async function build3mfBlob(model, opts, title) {
   if (!r) return null;
   const blob = await zipFiles(r.files);
   blob.filaments = r.filaments;
+  blob.check = r.check;
   return blob;
 }

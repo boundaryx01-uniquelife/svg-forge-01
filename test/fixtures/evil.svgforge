@@ -1,0 +1,1 @@
+{"app":"svg-forge","version":1,"mode":"text","controls":{"text":"A"},"edits":[{"t":"add","c":"#ff0000\"/><img src=x onerror=\"window.__pwned=1;console.log('PWNED')\"><path d=\"","rings":[[["M",0,0],["L",50,0],["L",50,50],["L",0,50]]],"s":100,"x":5,"y":5,"w0":50}]}

@@ -498,6 +498,16 @@ const EN = {
   '선택 해제 (Esc)': 'Deselect (Esc)',
   '이미지 모드: 미리보기에서 도형을 누르면 선택 → Delete 삭제 · 구멍 채우기 · 두께 −/+ · 색 바꾸기 (Esc 해제)': 'Image mode: click a shape in the preview to select → Delete · fill holes · thickness −/+ · change colour (Esc to deselect)',
   '눌러서 치수 바꾸기': 'Click to change',
+  // 2026-12-10 버그 수정에서 더한 문구
+  "이 글자는 지금 폰트로 만들 수 없습니다 (이모지 등). 다른 글자나 폰트를 써 주세요.": "These characters can't be made with the current font (emoji, etc.). Try other characters or another font.",
+  "처리 중 오류가 발생했습니다: ": "An error occurred while processing: ",
+  "SVG 안에 바깥 파일을 가리키는 그림 {n}개가 있어 뺐습니다. 그림까지 쓰려면 PNG로 내보내 여세요.": "Removed {n} image(s) inside the SVG that point to outside files. To use them, export the SVG as PNG and open that.",
+  "⚠ 파트 {n}개가 각각은 닫혀 있지만, STL 한 파일로 합치면 맞닿은 면이 겹쳐 닫힌 메시가 아닙니다. 색별 출력·깨끗한 파일은 3MF를 쓰세요.": "⚠ Each of the {n} parts is closed, but merged into one STL their touching faces overlap, so it is not a closed mesh. Use 3MF for per-colour printing and a clean file.",
+  "{f} 만드는 중… 큰 그림은 시간이 걸립니다.": "Building {f}… large designs take a while.",
+  "{f} 저장 중 오류가 발생했습니다: ": "An error occurred while saving {f}: ",
+  "⚠ 닫힌 판의 무늬는 3MF에 실린 슬라이서 설정으로만 나옵니다. STL로는 무늬 없는 통짜 판이 출력됩니다 — 3MF로 저장하세요.": "⚠ In closed-sheet mode the pattern comes only from the slicer settings inside the 3MF. An STL prints as a plain solid sheet — save as 3MF.",
+  "⚠ 무늬가 너무 촘촘해 멈출 수 있어 간격을 {p}mm로 넓혀 계산했습니다. 너비를 줄이거나 간격을 직접 넓히세요.": "⚠ The pattern was too dense and could freeze, so the spacing was widened to {p} mm. Reduce the width or widen the spacing yourself.",
+  "⚠ 출력이 잘 안 될 수 있는 부분: {list}. 무늬 선 폭을 키우거나 간격을 넓혀 보세요.": "⚠ Parts that may not print well: {list}. Try a thicker pattern line or wider spacing.",
 };
 
 const DICTS = { en: EN };

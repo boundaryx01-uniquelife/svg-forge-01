@@ -28,6 +28,9 @@ python3 test/watertight.py ; python3 test/sheet_join.py     # trimesh 필요
 pip install --break-system-packages trimesh lib3mf
 ```
 - Playwright·Chromium 은 사전 설치됨. `playwright install` 을 **다시 실행하지 말 것**.
+- Node 쪽 Playwright: `require('/opt/node22/lib/node_modules/playwright')`. Python 쪽은 없으면 `pip install playwright networkx scipy` 후
+  `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers` (브라우저 판 번호가 다르면 `chromium_headless_shell-<번호>` 심볼릭 링크)
+- 12-10 수정 회귀 검사: `node test/fix_1210.cjs`
 - 브라우저 실행 인자: `['--use-gl=swiftshader','--enable-unsafe-swiftshader']`
 - 테스트 훅: `window.__svgforge`(상태) · `window.__edit(op)` · `window.__press()`
 - **번들 안의 한국어는 `\uXXXX` 대문자 16진수로 escape** 된다 → 한글로 grep 하면 안 잡힌다. 동작 테스트로 확인할 것.

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { traceImage, otsuThreshold, estimateHardEdges, estimateColorCount, parseFont, missingGlyphs, textToLayers } from './trace.js';
 import { makeModel } from './geom.js';
-import { applyEdits, hitItem, innerPoint, strokeOf, growRings } from './edit.js';
+import { applyEdits, hitItem, innerPoint, strokeOf, growRings, isColor } from './edit.js';
 import { buildItems } from './geom.js';
 import { createSim } from './sim.js';
 import { VERSION } from './version.js';
@@ -15,7 +15,7 @@ import { SAMPLES, sampleSvg, samplePaths } from './samples.js';
 import { potracePathsToRings } from './pathparse.js';
 import { toFillSvg, toLaserSvg, toDxf, laserModel } from './export.js';
 import { printabilityReport } from './solid.js';
-import { buildPartGeometries, buildPressScene, buildStlBlob, build3mfBlob, meshCheck } from './mesh.js';
+import { buildPartGeometries, buildPressScene, buildStlBlob, build3mfBlob } from './mesh.js';
 import builtinFontData from '../assets/NotoSansKR-Bold-subset.otf';
 import hanjaFontData from '../assets/NotoSansCJKkr-Bold-hanja.otf';
 import { CSS3DRenderer, CSS3DObject, CSS3DSprite } from 'three/examples/jsm/renderers/CSS3DRenderer.js';
@@ -215,9 +215,23 @@ async function decodeImage(file) {
   const name = file.name || 'image';
   const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(name);
   if (isSvg) {
-    const text = await file.text();
+    let text = await file.text();
+    // 바깥 파일을 가리키는 <image> 는 브라우저가 못 불러와 조용히 빠지거나 '깨진 그림' 아이콘으로 그려진다 → 미리 떼고 알린다
+    let extImages = 0;
+    try {
+      const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+      const bad = [...doc.getElementsByTagNameNS('*', 'image')].filter((im) => {
+        const href = (im.getAttribute('href') || im.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '').trim();
+        return !/^data:/i.test(href);
+      });
+      if (bad.length && !doc.querySelector('parsererror')) {
+        bad.forEach((im) => im.remove());
+        extImages = bad.length;
+        text = new XMLSerializer().serializeToString(doc);
+      }
+    } catch (e) {}
     const { w, h } = svgNaturalSize(text);
-    return { name, kind: 'svg', svgText: text, natW: w, natH: h };
+    return { name, kind: 'svg', svgText: text, natW: w, natH: h, extImages };
   }
   const bmp = await createImageBitmap(file);
   return { name, kind: 'raster', bmp, natW: bmp.width, natH: bmp.height };
@@ -226,12 +240,18 @@ async function decodeImage(file) {
 async function loadFile(file, keep = false) {
   if (!file) return;
   const name = file.name || 'image';
+  const tok = (S.loadTok = (S.loadTok || 0) + 1); // 연달아 열면 마지막에 고른 파일만 살린다
+  let img;
   try {
-    S.img = await decodeImage(file);
+    img = await decodeImage(file);
   } catch (e) {
-    setMsg([T('이미지를 열 수 없습니다. PNG/JPG/WebP/SVG 파일인지 확인해 주세요.')]);
+    if (tok === S.loadTok) setMsg([T('이미지를 열 수 없습니다. PNG/JPG/WebP/SVG 파일인지 확인해 주세요.')]);
     return;
   }
+  if (tok !== S.loadTok) return;
+  S.img = img;
+  if (img.extImages) S.flash = T('SVG 안에 바깥 파일을 가리키는 그림 {n}개가 있어 뺐습니다. 그림까지 쓰려면 PNG로 내보내 여세요.', { n: img.extImages });
+  if (!keep) (S.kcFit = true), (S.modeStash = {});
   S.img.file = file; // 프로젝트 저장용 원본
   if (!keep) resetHist();
   S.imgId++;
@@ -247,6 +267,7 @@ async function loadFile(file, keep = false) {
   // 새 이미지: 자동 임계값
   try {
     const imgd = await rasterize(S.img, parseInt(el.res.value, 10));
+    if (tok !== S.loadTok) return;
     const t = otsuThreshold(imgd);
     el.thr.value = t;
     el.thrVal.textContent = t;
@@ -294,6 +315,8 @@ function loadUpscaler() {
       w.onerror = (ev) => {
         for (const [, j] of jobs) j.reject(new Error('upscale worker'));
         jobs.clear();
+        upLoader = null; // 다음에 다시 불러온다 (안 비우면 이후 작업이 영원히 안 끝남)
+        try { w.terminate(); } catch (e) {}
       };
       return {
         upscale(imgd, scale, onProgress) {
@@ -319,23 +342,38 @@ function loadUpscaler() {
   return upLoader;
 }
 const upCache = new Map();
+const upJobs = new Map(); // 진행 중인 업스케일 — 같은 이미지·배율이면 새로 보내지 않고 기다린다
 /** AI 업스케일된 원본 (결과 긴 변 최대 2400px). 이미지·배율별로 캐시 */
 async function upscaledSource(img, scale) {
-  const key = `${S.imgId}:${scale}`;
+  const imgId = S.imgId;
+  const key = `${imgId}:${scale}`;
   if (upCache.has(key)) return upCache.get(key);
-  const base = await rasterize(img, Math.max(64, Math.floor(2400 / scale)), true);
-  const up = await loadUpscaler();
-  const t0 = performance.now();
-  const res = await up.upscale(base, scale, (f) => setStatus(`<span>${T('AI 업스케일 중… {p}%', { p: Math.round(f * 100) })}</span>`));
-  res.ms = performance.now() - t0;
-  const c = document.createElement('canvas');
-  c.width = res.width;
-  c.height = res.height;
-  c.getContext('2d').putImageData(new ImageData(res.data, res.width, res.height), 0, 0);
-  const out = { canvas: c, w: res.width, h: res.height, backend: res.backend, ms: res.ms };
-  upCache.clear();
-  upCache.set(key, out);
-  return out;
+  if (upJobs.has(key)) return upJobs.get(key);
+  const job = (async () => {
+    const base = await rasterize(img, Math.max(64, Math.floor(2400 / scale)), true);
+    const up = await loadUpscaler();
+    const t0 = performance.now();
+    // 다른 이미지로 바뀐 뒤의 옛 작업은 진행률을 상태줄에 쓰지 않는다
+    const res = await up.upscale(base, scale, (f) => imgId === S.imgId && setStatus(`<span>${T('AI 업스케일 중… {p}%', { p: Math.round(f * 100) })}</span>`));
+    res.ms = performance.now() - t0;
+    const c = document.createElement('canvas');
+    c.width = res.width;
+    c.height = res.height;
+    c.getContext('2d').putImageData(new ImageData(res.data, res.width, res.height), 0, 0);
+    const out = { canvas: c, w: res.width, h: res.height, backend: res.backend, ms: res.ms };
+    if (imgId === S.imgId) {
+      // 지금 이미지의 결과만 남긴다 (옛 작업이 끝나며 지금 캐시를 지우던 문제)
+      for (const k of [...upCache.keys()]) if (!k.startsWith(imgId + ':')) upCache.delete(k);
+      upCache.set(key, out);
+    }
+    return out;
+  })();
+  upJobs.set(key, job);
+  try {
+    return await job;
+  } finally {
+    upJobs.delete(key);
+  }
 }
 
 async function rasterize(img, maxSide, noUpscale = false) {
@@ -390,12 +428,14 @@ async function rasterize(img, maxSide, noUpscale = false) {
 /* global __WORKER_SRC__ */
 let worker = null;
 let workerFailed = false;
+let workerUrl = '';
 let reqId = 0;
 const pending = new Map();
 function getWorker() {
   if (worker || workerFailed) return worker;
   try {
-    const url = URL.createObjectURL(new Blob([__WORKER_SRC__], { type: 'text/javascript' }));
+    // 워커를 취소·재시작할 때마다 URL 을 새로 만들면 해제되지 않고 쌓인다 → 한 번만 만든다
+    const url = workerUrl || (workerUrl = URL.createObjectURL(new Blob([__WORKER_SRC__], { type: 'text/javascript' })));
     worker = new Worker(url);
     worker.onmessage = (e) => {
       const r = pending.get(e.data.id);
@@ -496,7 +536,17 @@ let seq = 0;
 function schedule(delay = 180) {
   clearTimeout(timer);
   setStatus(`<span>${T('처리 중…')}</span>`);
-  timer = setTimeout(compute, delay);
+  timer = setTimeout(computeSafe, delay);
+}
+/** 계산 중 예상 못 한 오류가 나면 옛 모델을 남기지 않는다 (남으면 저장 버튼이 옛 결과를 내보냄) */
+async function computeSafe() {
+  try {
+    await compute();
+  } catch (e) {
+    console.error(e);
+    showEmpty(T('처리 중 오류가 발생했습니다: ') + escapeHtml(String((e && e.message) || e)));
+    updateButtons();
+  }
 }
 
 function safeBase() {
@@ -545,7 +595,7 @@ async function compute() {
       } else {
         const imgd = await rasterize(S.img, maxSide);
         if (my !== seq) return;
-        layers = el.engine.value === 'potrace' && p.colors <= 1 ? await runPotrace(imgd, p) : await runTrace(imgd, p);
+        layers = __POTRACE_SRC__ && el.engine.value === 'potrace' && p.colors <= 1 ? await runPotrace(imgd, p) : await runTrace(imgd, p); // GPL 제외 빌드에선 Potrace 가 없다
         if (my !== seq) return;
         S.layers = layers;
         S.traceKey = key;
@@ -588,6 +638,13 @@ async function compute() {
     return showEmpty(T('처리 중 오류가 발생했습니다: ') + escapeHtml(String(e.message || e)));
   }
   if (my !== seq) return;
+  if (S.mode === 'text' && !(layers || []).some((l) => l.rings && l.rings.length)) {
+    // 폰트에 없는 글자(이모지 등)만 있으면 도형이 없다 → 옛 모델이 남아 저장되지 않게 비운다
+    showEmpty(T('이 글자는 지금 폰트로 만들 수 없습니다 (이모지 등). 다른 글자나 폰트를 써 주세요.'));
+    setMsg(warnings);
+    updateButtons();
+    return;
+  }
 
   if (S.editsKey === '*') S.editsKey = S.traceKey;
   if (S.editsKey !== S.traceKey) {
@@ -691,6 +748,7 @@ async function compute() {
     if (S.layout.length) applyLayout(m, S.layout);
     S.groups = S.arrange ? groupsOf(m) : [];
     const msgs = [];
+    if (r.info.pitchUp) warnings.push(T('⚠ 무늬가 너무 촘촘해 멈출 수 있어 간격을 {p}mm로 넓혀 계산했습니다. 너비를 줄이거나 간격을 직접 넓히세요.', { p: r.info.pitchUp }));
     if (r.info.sheet) {
       // 닫힌 판: 화면 무늬는 미리보기일 뿐이고 실제로는 슬라이서가 채운다
       const so = sheetOpts();
@@ -727,19 +785,24 @@ async function compute() {
     updateButtons();
     el.heightOut.textContent = '-';
     setStatus('');
-    setMsg([T('추출된 도형이 없습니다.') + (S.mode === 'image' ? T(' 임계값·색 수를 바꿔 보세요.') : '')].concat(warnings));
+    const fl = S.flash; // 예: 바깥 그림을 뺐다는 안내 — 도형이 없는 이유일 수 있다
+    S.flash = '';
+    setMsg((fl ? [fl] : []).concat([T('추출된 도형이 없습니다.') + (S.mode === 'image' ? T(' 임계값·색 수를 바꿔 보세요.') : '')], warnings));
     updateEditBar();
     pushHist();
     return;
   }
   if (S.mode === 'image' && S.autoNote) warnings.push(T(S.autoNote));
   if (S.mode === 'image' && S.autoNote2 && parseInt(el.colors.value, 10) > 1) warnings.push(T(S.autoNote2, { n: S.autoN }));
-  if (S.mode === 'image' && el.engine.value === 'potrace')
+  if (S.mode === 'image' && __POTRACE_SRC__ && el.engine.value === 'potrace')
     warnings.push(T(parseInt(el.colors.value, 10) > 1 ? 'Potrace 엔진은 흑백 전용이라 다색에는 기본 엔진을 썼습니다.' : 'Potrace 엔진: 디자인 보정(직선·원호·평행 등)은 적용되지 않습니다. GPL-2.0 라이선스.'));
   if (S.mode === 'image' && S.img && parseInt(el.upscale.value, 10) > 1 && Math.max(S.img.natW, S.img.natH) >= 1200)
     warnings.push(T('이미지가 이미 충분히 커서 AI 업스케일 효과가 작습니다. 작거나 흐린 이미지에 쓰세요.'));
   S.thinPolys = null;
-  if (m.ringCount <= 3000 && el.preset.value !== 'laser') {
+  const patOn = !!(el.mpOn && el.mpOn.checked);
+  const patHoles = patOn && !sheetOn(); // 무늬로 뚫은 구멍은 일부러 낸 것
+  // 무늬가 켜져 있으면 조각이 많아 검사가 수십 초 걸린다 → 상한을 낮춘다
+  if (m.ringCount <= (patOn ? 1500 : 3000) && el.preset.value !== 'laser') {
     // 3D 프린트로 잘 안 나올 수 있는 부분 (얇은 선·아주 작은 조각·아주 작은 구멍)
     try {
       const r = printabilityReport(m);
@@ -747,18 +810,36 @@ async function compute() {
       S.thinPolys = r.polys;
       if (r.thin) parts.push(T('가는 선 {n}곳 (폭 {w}mm 미만)', { n: r.thin, w: r.minW }));
       if (r.island) parts.push(T('아주 작은 조각 {n}개', { n: r.island }));
-      if (r.hole) parts.push(T('아주 작은 구멍 {n}개', { n: r.hole }));
+      if (r.hole && !patHoles) parts.push(T('아주 작은 구멍 {n}개', { n: r.hole }));
       if (parts.length) {
         const fix = S.mode === 'image' && r.thin ? ` <button class="btn small" data-act="fixthin">${T('가는 부분 보정 (0.8mm)')}</button>` : S.mode === 'text' && r.thin && !(parseFloat(el.txtSw.value) > 0) ? ` <button class="btn small" data-act="txtsw">${T('획 폭 0.8mm로')}</button>` : '';
         warnings.push(T('빨간 표시가 3D 출력에서 안 나오거나 끊길 수 있는 부분입니다.') + fix);
       }
-      if (parts.length) warnings.push(T(S.mode === 'text' ? '⚠ 출력이 잘 안 될 수 있는 부분: {list}. 너비를 키우거나 두꺼운 폰트를 써 보세요.' : '⚠ 출력이 잘 안 될 수 있는 부분: {list}. 너비를 키우거나 고급 설정의 노이즈 제거를 올려 보세요.', { list: parts.join(', ') }));
+      if (parts.length) warnings.push(T(patOn ? '⚠ 출력이 잘 안 될 수 있는 부분: {list}. 무늬 선 폭을 키우거나 간격을 넓혀 보세요.' : S.mode === 'text' ? '⚠ 출력이 잘 안 될 수 있는 부분: {list}. 너비를 키우거나 두꺼운 폰트를 써 보세요.' : '⚠ 출력이 잘 안 될 수 있는 부분: {list}. 너비를 키우거나 고급 설정의 노이즈 제거를 올려 보세요.', { list: parts.join(', ') }));
     } catch (e) {}
   }
   if (m.ringCount > 3000) warnings.push(T(S.mode === 'text' ? '도형 조각이 {n}개로 많습니다. 곡선 정밀도를 낮추면 가벼워집니다.' : "도형 조각이 {n}개로 많습니다. 고급 설정의 '노이즈 제거'나 '곡선 허용오차'를 올리면 가벼워집니다.", { n: m.ringCount }));
   if (S.flash) {
     warnings.unshift(S.flash);
     S.flash = '';
+  }
+  {
+    // 키캡: 키캡을 켜거나 새 그림을 열면 윗면 안에 들어가게 한 번 줄인다 (가로·세로 중 빡빡한 쪽 기준)
+    const kk = kcOpts();
+    if (S.kcFit && kk.on && m.width > 0 && m.height > 0) {
+      S.kcFit = false;
+      const D = keycapDims(kk);
+      const sc = Math.min((D.topW - 2 * D.bs - 0.8) / m.width, (D.topD - 2 * D.bs - 0.8) / m.height);
+      const w = parseFloat(el.width.value) || m.width;
+      if (sc < 1) {
+        if (!S.kcPrevW) S.kcPrevW = el.width.value;
+        el.width.value = String(Math.max(3, Math.floor(w * sc * 2) / 2));
+        S.kcAutoW = el.width.value;
+        syncLabels();
+        S.flash = T('글자 너비를 키캡 윗면에 맞게 줄였습니다. 필요하면 너비(mm)를 바꾸세요.');
+        schedule(0);
+      }
+    } else if (!kk.on) S.kcFit = false;
   }
   el.heightOut.textContent = m.height.toFixed(2);
   {
@@ -2625,8 +2706,21 @@ function syncColorUi() {
   el.keepInner.disabled = !el.removeBg.checked;
 }
 
-el.modeImage.onclick = () => setMode('image');
-el.modeText.onclick = () => setMode('text');
+/** 이미지 ↔ 글자 전환: 도형 편집은 이미지 쪽에만 있으므로, 글자에 갔다 와도 편집이 살아 있게 모드별로 보관한다 */
+S.modeStash = {};
+function switchMode(m) {
+  if (S.mode !== m) {
+    S.modeStash[S.mode] = { edits: S.edits, layout: S.layout, editsKey: S.editsKey };
+    const b = S.modeStash[m];
+    S.edits = b ? b.edits : [];
+    S.layout = b ? b.layout : [];
+    S.editsKey = b ? b.editsKey : '*';
+    delete S.modeStash[m];
+  }
+  setMode(m);
+}
+el.modeImage.onclick = () => switchMode('image');
+el.modeText.onclick = () => switchMode('text');
 el.tab2d.onclick = () => setView('2d');
 el.tab3d.onclick = () => setView('3d');
 el.tabSim.onclick = () => setView('sim');
@@ -2696,7 +2790,7 @@ const PRESETS = {
   keyring: { base: true, border: true, ring: true, view3d: true, rec: ['btn3mf', 'btnStl'], hint: '받침판·테두리·고리를 켰습니다. 위쪽 저장에서 노란 테두리 버튼(3MF는 색 나눔, STL은 한 덩어리)을 누르세요.' },
   print3d: { base: false, border: false, ring: false, view3d: true, rec: ['btn3mf', 'btnStl'], hint: '받침판 없이 도형만 만듭니다. 노란 테두리 버튼(3MF 또는 STL)으로 저장하세요.' },
   laser: { base: false, border: false, ring: false, view3d: false, rec: ['btnLaser', 'btnDxf'], hint: '레이저 가공 모드: 윤곽선만 저장합니다. 색마다 절단·새김을 정하고 ▶ 작업 미리보기로 순서와 시간을 확인하세요. (RDWorks는 DXF · 레이저, LightBurn은 둘 다)' },
-  mold: { base: false, border: false, ring: false, mp: true, view3d: true, rec: ['btn3mf', 'btnStl'], hint: '몰드·패턴 모드입니다. 그림의 바깥 둘레만 벽으로 남기고 안쪽을 무늬로 채웁니다. 선 폭은 0.8mm 이상이어야 출력됩니다. 성형 틀은 암틀을 좌우로 뒤집어 덮습니다(굵은 핀 쪽이 맞물리는 방향). 같은 것을 두 장 만들어 평평한 테두리끼리 붙이면 입체가 됩니다.' },
+  mold: { base: false, border: false, ring: false, mp: true, view3d: true, rec: ['btn3mf', 'btnStl'], hint: '몰드·패턴 모드입니다. 그림의 바깥 둘레만 벽으로 남기고 안쪽을 무늬로 채웁니다. 선 폭은 0.8mm 이상이어야 출력됩니다. 성형 틀은 암틀을 좌우로 뒤집어 덮습니다(비스듬히 잘린 귀퉁이끼리 맞추면 방향이 맞습니다). 같은 것을 두 장 만들어 평평한 테두리끼리 붙이면 입체가 됩니다.' },
   keycap: { base: false, border: false, ring: false, kc: true, view3d: true, rec: ['btn3mf', 'btnStl'], hint: '키캡(MX) 모드입니다. 글자·그림이 윗면에 올라갑니다. 3D 출력의 키캡 항목에서 크기·글자 방식을 바꾸세요. 스템 공차는 시험 출력으로 맞추세요.' },
 };
 function applyModeUi() {
@@ -2723,7 +2817,10 @@ function autoMode(src) {
 function showPresetRec() {
   applyModeUi();
   const pr = PRESETS[el.preset.value];
-  for (const id of ['btnFill', 'btnLaser', 'btnDxf', 'btnStl', 'btn3mf']) el[id].classList.toggle('rec', !!pr && pr.rec.includes(id));
+  // 닫힌 판이면 무늬가 3MF 설정으로만 나가므로 STL 은 추천하지 않는다
+  const sheet = !!(el.mpOn && el.mpOn.checked && el.mpHow && el.mpHow.value === 'sheet');
+  const rec = pr ? pr.rec.filter((id) => !(id === 'btnStl' && sheet)) : [];
+  for (const id of ['btnFill', 'btnLaser', 'btnDxf', 'btnStl', 'btn3mf']) el[id].classList.toggle('rec', rec.includes(id));
 }
 el.preset.addEventListener('change', () => {
   const pr = PRESETS[el.preset.value];
@@ -2743,10 +2840,11 @@ el.preset.addEventListener('change', () => {
     loadSample(sp);
     S.flash = T('{n} 샘플로 시작합니다. 위쪽 샘플 줄에서 다른 도형을 고르거나 내 그림을 열 수 있어요.', { n: sp.name });
   }
+  const kcWas = el.kcOn.checked;
   el.kcOn.checked = !!pr.kc;
   if (pr.kc) {
     el.kcOn.dispatchEvent(new Event('change'));
-  }
+  } else if (kcWas) kcRestoreWidth();
   el.baseOn.checked = pr.base;
   if (pr.base) {
     el.baseShape.value = 'outline';
@@ -2966,7 +3064,7 @@ el.mpOn.addEventListener('change', () => autoMode('mpOn'));
 el.mdOn.addEventListener('change', () => autoMode('mdOn'));
 [el.mpW, el.mpPitch, el.mpWall, el.mpAngle, el.mpSpokes].forEach((e) => e.addEventListener('input', () => schedule()));
 el.mpKeep.addEventListener('change', () => schedule(0));
-[el.mpHow, el.mpDens, el.mpJoin, el.mpJoinN, el.mpJoinD, el.mpJoinIn].forEach((e) => e && e.addEventListener('change', () => (updateMpUi(), schedule(0))));
+[el.mpHow, el.mpDens, el.mpJoin, el.mpJoinN, el.mpJoinD, el.mpJoinIn].forEach((e) => e && e.addEventListener('change', () => (updateMpUi(), showPresetRec(), schedule(0))));
 function updateMdUi() {
   el.mdOpts.classList.toggle('hide', !el.mdOn.checked);
   const press = el.mdKind.value === 'press';
@@ -3002,16 +3100,19 @@ el.ringOn.addEventListener('change', () => autoMode('ringOn'));
 updateMpUi();
 updateMdUi();
 el.kcOn.addEventListener('change', () => {
-  if (!el.kcOn.checked) return;
+  if (!el.kcOn.checked) return kcRestoreWidth();
   autoMode('kcOn');
-  const D = keycapDims(kcOpts());
-  const w = parseFloat(el.width.value) || 50;
-  if (w > D.topW - 0.8) {
-    el.width.value = Math.max(3, Math.floor((D.topW * 0.75) * 2) / 2);
-    S.flash = T('글자 너비를 키캡 윗면에 맞게 줄였습니다. 필요하면 너비(mm)를 바꾸세요.');
+  S.kcFit = true; // 다음 계산 때 그림이 윗면 안에 들어가게 맞춘다 (가로·세로 둘 다)
+  schedule(0);
+});
+/** 키캡을 끄면, 키캡 때문에 줄였던 너비를 되돌린다 (사용자가 그 뒤 직접 바꿨으면 그대로) */
+function kcRestoreWidth() {
+  if (S.kcPrevW && S.kcAutoW && el.width.value === S.kcAutoW) {
+    el.width.value = S.kcPrevW;
     schedule(0);
   }
-});
+  S.kcPrevW = S.kcAutoW = null;
+}
 
 el.stepAuto.onclick = () => setAllOffsets((i) => i * 0.4);
 el.stepZero.onclick = () => setAllOffsets(() => 0);
@@ -3459,9 +3560,29 @@ async function serializeProject(forFile) {
     laserOps: S.laserOps,
   };
 }
+/** 파일·자동 저장에서 읽은 프로젝트의 색 값을 걸러 낸다 (색이 HTML·SVG 에 그대로 들어가므로) */
+function sanitizeProject(p) {
+  if (Array.isArray(p.heightByColor)) p.heightByColor = p.heightByColor.filter((e) => Array.isArray(e) && isColor(e[0]) && isFinite(+e[1])).map(([c, v]) => [c, +v]);
+  else p.heightByColor = [];
+  const ops = {};
+  if (p.laserOps && typeof p.laserOps === 'object') for (const [c, v] of Object.entries(p.laserOps)) if (isColor(c) && /^[a-z_]+$/.test(String(v))) ops[c] = String(v);
+  p.laserOps = ops;
+  const cs = {};
+  if (p.charStyles && typeof p.charStyles === 'object') for (const [k, v] of Object.entries(p.charStyles)) {
+    if (!/^\d+$/.test(k) || !v || typeof v !== 'object') continue;
+    const o = {};
+    for (const [kk, vv] of Object.entries(v)) if (kk === 'color' ? isColor(vv) : typeof vv === 'number' && isFinite(vv)) o[kk] = vv;
+    cs[k] = o;
+  }
+  p.charStyles = cs;
+  if (p.baseCustom && typeof p.baseCustom !== 'object') p.baseCustom = null;
+  return p;
+}
 async function applyProject(p) {
   if (!p || p.app !== 'svg-forge' || !p.controls) throw new Error('bad project');
+  sanitizeProject(p);
   resetHist();
+  S.modeStash = {};
   const notes = [];
   // 1) 폰트
   const pf = p.font || { id: 'builtin' };
@@ -3840,36 +3961,48 @@ el.btnDxf.onclick = () => {
   if (!S.model) return;
   download(new Blob([toDxf(laserOut(), { single: el.laserSingle.checked })], { type: 'application/dxf' }), `${safeBase()}.dxf`);
 };
-/** 내보낸 뒤 '닫힌 메시인지' 를 알려 준다 — 슬라이서가 모델 복구를 띄울 파일인지 미리 알 수 있게 */
-function meshNote() {
-  try {
-    const c = meshCheck(S.model, solidOpts());
-    if (c.open < 0) return T('파트 {n}개', { n: c.parts });
-    return c.open === 0
-      ? T('✅ 닫힌 메시 · 파트 {n}개', { n: c.parts })
-      : T('⚠ 열린 모서리 {o}곳 — 슬라이서가 복구할 수 있습니다', { o: c.open });
-  } catch (e) { return ''; }
+/** 내보낸 뒤 '닫힌 메시인지' 를 알려 준다 — 슬라이서가 모델 복구를 띄울 파일인지 미리 알 수 있게.
+ *  내보낼 때 만든 지오메트리로 잰 값(blob.check)을 쓴다 (다시 만들면 큰 그림에서 시간이 두 배) */
+function meshNote(c, stl) {
+  if (!c) return '';
+  if (c.open < 0) return T('파트 {n}개', { n: c.parts });
+  if (c.open > 0) return T('⚠ 열린 모서리 {o}곳 — 슬라이서가 복구할 수 있습니다', { o: c.open });
+  if (stl && c.merged > 0) return T('⚠ 파트 {n}개가 각각은 닫혀 있지만, STL 한 파일로 합치면 맞닿은 면이 겹쳐 닫힌 메시가 아닙니다. 색별 출력·깨끗한 파일은 3MF를 쓰세요.', { n: c.parts });
+  return T('✅ 닫힌 메시 · 파트 {n}개', { n: c.parts });
 }
-el.btnStl.onclick = () => {
+/** 저장은 무거울 수 있다 → 먼저 '만드는 중' 을 그려 주고, 오류는 화면에 알린다 */
+async function exportJob(label, fn) {
+  setMsg([T('{f} 만드는 중… 큰 그림은 시간이 걸립니다.', { f: label })]);
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  try {
+    await fn();
+  } catch (e) {
+    console.error(e);
+    setMsg([T('{f} 저장 중 오류가 발생했습니다: ', { f: label }) + escapeHtml(String((e && e.message) || e))]);
+  }
+}
+el.btnStl.onclick = () => exportJob('STL', () => {
   if (!S.model) return;
   const blob = buildStlBlob(S.model, solidOpts());
-  if (!blob) return;
+  if (!blob) return setMsg([]);
   download(blob, `${safeBase()}.stl`);
-  setMsg([T('STL 저장: {name} · {m}', { name: escapeHtml(safeBase() + '.stl'), m: meshNote() })]);
-};
-el.btn3mf.onclick = async () => {
+  const msgs = [T('STL 저장: {name} · {m}', { name: escapeHtml(safeBase() + '.stl'), m: meshNote(blob.check, true) })];
+  if (sheetOn() && el.mpOn.checked) msgs.push(T('⚠ 닫힌 판의 무늬는 3MF에 실린 슬라이서 설정으로만 나옵니다. STL로는 무늬 없는 통짜 판이 출력됩니다 — 3MF로 저장하세요.'));
+  setMsg(msgs);
+});
+el.btn3mf.onclick = () => exportJob('3MF', async () => {
   if (!S.model) return;
   const blob = await build3mfBlob(S.model, solidOpts(), safeBase());
-  if (!blob) return;
+  if (!blob) return setMsg([]);
   download(blob, `${safeBase()}.3mf`);
   const f = blob.filaments || [];
-  const note = meshNote();
+  const note = meshNote(blob.check, false);
   setMsg([
     f.length > 1
       ? T('3MF 저장: 필라멘트 {n}개 — {list}', { n: f.length, list: f.map((x) => `${T('{n}번', { n: x.n })} <i class="sw" style="background:${x.color}"></i>${x.color}`).join(' · ') }) + ' · ' + note
       : T('3MF 저장: {name} · {m}', { name: escapeHtml(safeBase() + '.3mf'), m: note }),
   ]);
-};
+});
 
 window.__svgforge = S;
 window.__strokeOf = strokeOf; // 테스트용

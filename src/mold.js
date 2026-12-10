@@ -309,6 +309,8 @@ function joinCut(sil, o, info) {
  * o: { pattern, width, pitch, angle, spokes, wall, overlap, color, center }
  * 반환: { model, info } — info.empty 면 패턴이 하나도 안 남은 것(간격이 너무 넓거나 도형이 작음)
  */
+/** 무늬 조각 수 상한 — 넘으면 간격을 넓힌다 (멈춤 방지) */
+export const PATTERN_MAX = 3000;
 export function applyPattern(model, o = {}) {
   const wall = Math.max(0.4, o.wall ?? 1.6);
   const lw = Math.max(0.1, o.width ?? 1.0);
@@ -336,6 +338,17 @@ export function applyPattern(model, o = {}) {
   if (!sil.length) return { model, info: { ...info, empty: true } };
   info.bgHoles = bgPaths.length;
 
+  // 무늬 조각이 너무 많으면(큰 너비 + 좁은 간격) Clipper 한 번에 수만 조각이 몰려 탭이 멈춘다.
+  // 조각 수가 상한을 넘으면 간격을 넓혀 계산하고 알린다.
+  if (o.pattern !== 'spokes' && o.pattern !== 'rings') {
+    const [bx0, by0, bx1, by1] = bboxOf(sil);
+    const P = Math.max(lw + 0.1, o.pitch ?? 4);
+    const est = ((bx1 - bx0) * (by1 - by0) * ({ grid: 2, tri: 3, hatch: 0.1 }[o.pattern] || 1)) / (P * P);
+    if (est > PATTERN_MAX) {
+      o = { ...o, pitch: Math.ceil(P * Math.sqrt(est / PATTERN_MAX) * 10) / 10 };
+      info.pitchUp = o.pitch;
+    }
+  }
   // '닫힌 판' — 구멍을 뚫지 않고 실루엣 그대로 낸다. 무늬는 슬라이서 인필이 대신 채운다
   // (껍질 층을 0 으로 두면 인필이 그대로 보인다). 담는 그릇을 만들 때 쓴다.
   if (o.sheet) {
@@ -351,6 +364,7 @@ export function applyPattern(model, o = {}) {
   }
 
   sil = joinCut(sil, o, info);     // 결합 구멍은 벽·무늬를 만들기 전에 덜어낸다
+
 
   // 1-2) 칠해 둔 다른 색은 그대로 남긴다.
   //      가장 넓은 색이 '바탕'(무늬가 깔리는 곳)이고, 나머지 색 면은 무늬에 먹히지 않고 제 색으로 남는다.
@@ -765,6 +779,19 @@ export function buildPressMold(model, o = {}) {
   };
 
   const want = o.out || 'both';
+  // 암틀 캐비티: 돔 표면에서 '면에 수직으로' gap 만큼 떨어진 면 (공 굴리기 오프셋).
+  // 예전엔 가로 +gap, 세로 +gap 을 따로 밀어 경사면 간격이 gap×(sinθ+cosθ) — 45° 에서 1.4배로 벌어져 판이 안 눌렸다.
+  // 높이 Z(수틀 바닥 위)에서 캐비티가 fp 보다 바깥으로 나가는 거리를 돌려준다.
+  const domeOff = (Z) => {
+    const zl = Math.max(0, Z - gap), zh = Math.min(domeH, Z + gap);
+    let best = -Infinity;
+    for (let k = 0; k <= 24; k++) {
+      const z = zl + ((zh - zl) * k) / 24;
+      const v = -domeInset(z, r0, domeH) + Math.sqrt(Math.max(0, gap * gap - (Z - z) * (Z - z)));
+      if (v > best) best = v;
+    }
+    return best;
+  };
 
   // ── 수틀 (볼록) ──
   if (want !== 'femaleOnly') {
@@ -791,10 +818,9 @@ export function buildPressMold(model, o = {}) {
       const hm = (h0 + h1) / 2;
       // 뒤집어 덮으면 암틀 캐비티 높이 h 가 수틀 높이 (domeH - h) 와 맞닿는다.
       // h 가 domeH 를 넘는 구간(윗 gap 만큼)은 곧은 벽 — 가장자리에서 본체 두께를 받아 준다.
-      const t = Math.max(0, domeH - hm);
       // 돔 구간은 돔 윤곽을 따르고, 그 위 gap 구간은 실루엣 전체를 비워 평평한 테두리가 들어갈 자리를 만든다
       const cav = hm <= domeH
-        ? offset(fpM, -domeInset(t, r0, domeH) + gap)
+        ? offset(fpM, domeOff(domeH + gap - hm))
         : union([...offset(fpM, gap), ...offset(silM, gap)]);
       const ring = clean(diff(plateF, cav), 0.001);
       if (!ring.length) { info.warn = info.warn || 'cavityOutOfPlate'; break; }

@@ -268,12 +268,16 @@ function minWidthRings(items, m) {
   F.Execute(ClipperLib.ClipType.ctUnion, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
   return { rings: out.filter((p) => p.length >= 3).map((p) => closeRing(p.map((q, i) => [i ? 'L' : 'M', q.X / SC, q.Y / SC]))), grown };
 }
+/** 색 값 검사 — 파일에서 읽은 편집의 색이 HTML·SVG 에 그대로 들어가므로 #rrggbb 만 받는다 */
+export const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+const badColor = (e) => (e.c != null && !isColor(e.c)) || (e.to != null && !isColor(e.to));
 /** model(mm)에 편집 목록을 순서대로 적용 (model을 직접 고침) */
 export function applyEdits(model, edits, tol) {
   const bw = model.width;
   model.baseW = bw;
   model.addBoxes = [];
   for (let e of edits || []) {
+    if (!e || typeof e !== 'object' || badColor(e)) continue;
     const eOrig = e;
     const k = e.w0 ? bw / e.w0 : 1; // 만든 때의 너비 대비 지금 너비 (너비를 바꿔도 편집이 그림과 같이 따라가게)
     if (e.t === 'cut' && k !== 1) e = { ...e, a: [e.a[0] * k, e.a[1] * k], b: [e.b[0] * k, e.b[1] * k], w: e.w * k };
